@@ -89,6 +89,7 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
         return capabilities.contains(where: { ["content-filter-provider-systemextension", "content-filter-provider"].contains($0) }) &&
             (entitlements["com.apple.developer.system-extension.install"] as? Bool == true)
     }()
+    private weak var observedStore: TrafficStore?
     private var policyPolling: Task<Void, Never>?
     private var eventPolling: Task<Void, Never>?
     private var configuration: [String: Any] = [:]
@@ -131,7 +132,7 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
     /// The kill switch and Protection as the filter last got them, from its saved configuration: what stays in force
     /// at launch until the app's monitors have looked for themselves.
     public nonisolated static func savedState(_ configuration: [String: Any]?) -> (killSwitch: KillSwitchPolicy, protection: ProtectionSettings) {
-        (KillSwitchPolicy(configuration?["killSwitch"] as? [String: Any]), ProtectionSettings(configuration?["protection"] as? [String: Any]))
+        (KillSwitchPolicy((configuration?["inheritedKillSwitch"] ?? configuration?["killSwitch"]) as? [String: Any]), ProtectionSettings(configuration?["protection"] as? [String: Any]))
     }
 
     public override init() {
@@ -170,6 +171,7 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
 
     /// Policy enforcement must keep working with every app window closed.
     public func observe(_ store: TrafficStore) {
+        observedStore = store
         guard policyPolling == nil else { return }
         policyPolling = Task { [weak self, weak store] in
             var tick = 0
@@ -177,6 +179,7 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
             while !Task.isCancelled {
                 guard let self, let store else { return }
                 store.reloadPreferences()
+                if tick % 15 == 0 { store.rememberSightings(events: self.eventJournal.events, connections: self.connectionLog.entries) }
                 // "Until quit" answers end with their process.
                 if tick % 5 == 0, var temporary = store.preferences.temporaryRules, temporary.values.contains(where: { $0.pid != nil }),
                    TemporaryRule.pruneExited(&temporary, alive: Self.processAlive) {
@@ -185,7 +188,8 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
                 // The budget and app limits scan usage history: only for a filter that takes a policy, and only on a
                 // change or every few seconds (`PolicySyncSchedule` lists what counts as a change).
                 if schedule.due(filterWantsPolicy: self.bundled && (self.active || self.busy),
-                                inputs: { PolicySyncSchedule.Inputs(preferences: store.preferences, network: store.networkKey, metered: store.metered) }) {
+                                inputs: { PolicySyncSchedule.Inputs(preferences: store.preferences, network: store.networkKey, metered: store.metered,
+                                                                    confirmedRouteRevision: store.confirmedRouteRevision) }) {
                     self.sync(preferences: store.preferences, budgetReached: store.budgetBlocksNewConnections, quotaReached: store.quotaReached, metered: store.metered)
                 }
                 // Polling is also how the filter knows someone is here to answer, so it only runs while asking.
@@ -391,7 +395,32 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
     }
 
     func policy(_ preferences: SavedPreferences, budgetReached: Bool, quotaReached: [String] = [], metered: Bool = false) -> [String: Any] {
-        Self.policy(preferences, budgetReached: budgetReached, quotaReached: quotaReached, metered: metered, killSwitch: killSwitch, protection: protection)
+        let profileVPN = observedStore?.tightensAutomatically() ?? true
+        var configuration = Self.policy(preferences, budgetReached: budgetReached, quotaReached: quotaReached, metered: metered, killSwitch: killSwitch, protection: protection, profileVPN: profileVPN)
+        // Authorize the displayed profile on the exact observed route only. While the app
+        // is asleep, launching, or refreshing diagnostics, the filter resolves the fallback itself.
+        let bindings = preferences.networkProfiles ?? [:]
+        let fallback = preferences.fallbackProfile.flatMap(preferences.knownProfile)
+        if let store = observedStore, fallback != nil || !bindings.isEmpty || preferences.allowedRuleNetworks?.isEmpty == false {
+            // More than one journal key claiming a signature is ambiguous.
+            let grouped = Dictionary(grouping: store.networkSessions.compactMap { key, session in session.routeSignature.map { ($0, key) } }, by: { $0.0 })
+            configuration["confirmedRoutes"] = grouped.compactMapValues { $0.count == 1 ? $0[0].1 : nil }
+        }
+        if fallback != nil || !bindings.isEmpty {
+            var byProfile: [String: [String: Any]] = [:]
+            for id in Set(bindings.values).union([fallback?.rawValue].compactMap { $0 }) {
+                guard let profile = preferences.knownProfile(id) else { continue }
+                var copy = preferences
+                copy.profile = profile
+                copy.killSwitchAllowedUntil = nil
+                byProfile[id] = Self.policy(copy, budgetReached: false, metered: false, killSwitch: killSwitch, protection: protection, profileVPN: profileVPN)
+            }
+            configuration["networkPolicies"] = byProfile
+            configuration["networkBindings"] = bindings
+            configuration["fallbackProfile"] = fallback?.rawValue
+            if let store = observedStore, store.networkIdentified { configuration["activeNetwork"] = store.networkKey }
+        }
+        return configuration
     }
     /// The configuration the filter enforces; `FilterPolicy` reads it back for the filter and the doctor alike.
     /// `metered` is the current network's effective cost, which decides whether updaters are paused.
@@ -400,12 +429,19 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
     public nonisolated static func policy(_ preferences: SavedPreferences, budgetReached: Bool, quotaReached: [String] = [], metered: Bool = false,
                                           killSwitch: KillSwitchPolicy = KillSwitchPolicy(), protection: ProtectionSettings = ProtectionSettings(),
                                           boot: String = StateLease.currentBoot, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [String: Any] {
+        policy(preferences, budgetReached: budgetReached, quotaReached: quotaReached, metered: metered, killSwitch: killSwitch,
+               protection: protection, profileVPN: true, boot: boot, uptime: uptime)
+    }
+
+    private nonisolated static func policy(_ preferences: SavedPreferences, budgetReached: Bool, quotaReached: [String] = [], metered: Bool,
+                                           killSwitch: KillSwitchPolicy, protection: ProtectionSettings, profileVPN: Bool,
+                                           boot: String = StateLease.currentBoot, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [String: Any] {
         let budget = budgetReached && preferences.profile != .unrestricted
         let quota = preferences.profile == .unrestricted ? [] : quotaReached.sorted()
         let updaters = UpdaterPause.active(preferences, metered: metered)
         let cloud = CloudSyncPause.active(preferences, metered: metered)
         var configuration: [String: Any] = ["enabled": true, "unrestricted": preferences.profile == .unrestricted, "profile": preferences.profile.rawValue,
-         "defaultAllow": preferences.defaultAllow,
+         "defaultAllow": preferences.profileOptions?[preferences.profile.rawValue]?.mode.map { [.allow, .alert].contains($0) } ?? preferences.defaultAllow,
          "rules": preferences.rules[preferences.profile.rawValue] ?? [:],
          "budgetReached": budget,
          "quotaReached": quota,
@@ -418,12 +454,25 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
              output[String(item.key.dropFirst(preferences.profile.rawValue.count + 1))] = rule
          },
          "blockedDomains": (preferences.blockedDomains ?? []) + (preferences.blockedHosts ?? []), "domainExceptions": preferences.domainExceptions ?? [:],
-         "askNewApps": preferences.askNewApps == true, "allowApple": preferences.allowApple == true,
+         "askNewApps": NewAppPolicy.mode(preferences) == .ask, "allowApple": preferences.allowsApple(in: preferences.profile),
          "alertNewApps": NewAppPolicy.mode(preferences) == .alert,
+         "cutOpenConnections": preferences.cutOpenConnections == true,
+         "cutOpenConnectionsOnly": (preferences.cutOpenConnectionsOnly ?? []).sorted(),
          "askDestinations": (preferences.askDestinations ?? []).sorted(),
          "killSwitch": killSwitch.configuration, "protection": protection.configuration]
         // Only while something derived is set, so an idle policy doesn't change every quarter of an hour.
         if budget || !quota.isEmpty || updaters || cloud { configuration["stateLease"] = StateLease.issued(boot: boot, uptime: uptime).configuration }
+        if let restricted = preferences.allowedRuleNetworks, !restricted.isEmpty { configuration["allowedRuleNetworks"] = restricted }
+        if preferences.vpnRequirement(for: preferences.profile) != .inherit { configuration["inheritedKillSwitch"] = killSwitch.configuration }
+        switch preferences.vpnRequirement(for: preferences.profile) {
+        case .off: configuration["killSwitch"] = KillSwitchPolicy().configuration
+        case .inherit: break
+        case .required where !profileVPN: configuration["killSwitch"] = KillSwitchPolicy().configuration
+        case .required:
+            configuration["requiresVPN"] = true
+            configuration["killSwitch"] = KillSwitchPolicy(armed: true, vpnDown: true, allowedUntil: preferences.killSwitchAllowedUntil,
+                                                         allowLAN: preferences.killSwitchLAN != false, vpnApps: killSwitch.vpnApps).configuration
+        }
         configuration["teamsBlockedApps"] = TeamsRuleEnforcement.blockedApps()
         return configuration
     }
@@ -493,6 +542,8 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
     public func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
         let ours = properties.filter { $0.bundleIdentifier == Self.identifier && $0.isEnabled }
         extensionEnabled = !ours.isEmpty
+        // The running filter answers on its own build's service, which is not this app's while an update is replacing it.
+        FilterService.noteActive(build: ours.first?.bundleVersion)
         stateKnown = true
         // An app update ships a newer filter, but macOS keeps running the old one until asked to replace it.
         guard request === upgradeDiscovery else { return }

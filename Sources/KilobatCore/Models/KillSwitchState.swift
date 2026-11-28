@@ -47,11 +47,18 @@ public struct KillSwitchState: Codable, Sendable, Equatable {
     }
 
     /// Whether the setting is on; stored as nil while off.
-    public static func enabled(_ preferences: SavedPreferences) -> Bool { preferences.killSwitch == true }
+    public static func enabled(_ preferences: SavedPreferences) -> Bool {
+        switch preferences.vpnRequirement(for: preferences.profile) {
+        case .inherit: preferences.killSwitch == true
+        case .off: false
+        case .required: true
+        }
+    }
     public static func allowLAN(_ preferences: SavedPreferences) -> Bool { preferences.killSwitchLAN != false }
 
     /// The state for this moment. `armed` comes from `arm`; `exit` is the latest reading of the route and VPN list.
     public static func evaluate(_ preferences: SavedPreferences, pro: Bool, filterActive: Bool, exit: ExitPath, armed: Bool, now: Date = Date()) -> KillSwitchState {
+        let armed = armed || preferences.vpnRequirement(for: preferences.profile) == .required
         let enabled = enabled(preferences), vpnUp = exit.vpn == .full
         let until = preferences.killSwitchAllowedUntil.flatMap { $0 > now ? $0 : nil }
         let status: Status = !enabled ? .off : !pro ? .needsPro : !filterActive ? .needsFilter : !armed ? .waiting

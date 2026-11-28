@@ -120,7 +120,7 @@ struct KilobatCLI {
             guard args.count <= 2 else { throw CLIError("Use profile [essentials|work|unrestricted|<your profile>].") }
             if args.count == 1 {
                 for profile in NetworkProfile.allCases {
-                    print("\(store.preferences.profile == profile ? "●" : "○") \(profile.cliName)  \(profile.subtitle)")
+                    print("\(store.preferences.profile == profile ? "●" : "○") \(profile.cliName)  \(store.preferences.behaviourSummary(for: profile))")
                 }
             } else {
                 let profile = try selectProfile(args[1], in: store)
@@ -130,15 +130,15 @@ struct KilobatCLI {
         case "allow", "block", "reset":
             // --developer: the rule covers everything signed by the app's Team ID, helpers that appear later included.
             let developer = args.contains("--developer")
+            let store = TrafficStore(startMonitoring: false)
             let options = try ruleOptions(args.filter { $0 != "--developer" }, command: command)
             guard var id = options.id else { throw CLIError("Use \(command) <bundle-id|process:name|team:<Team ID>> [--developer] [--profile name]\(command == "reset" ? "" : " [--minutes 1…1440]").") }
             if developer, DeveloperRule.team(id) == nil { id = try FirewallCLI.developerKey(for: id) }
-            let store = TrafficStore(startMonitoring: false)
             let profile = options.profile ?? store.preferences.profile
             if command == "reset" {
                 guard options.minutes == nil else { throw CLIError("reset takes no --minutes.") }
                 print(store.removeRule(id, in: profile)
-                    ? "✓ Removed the rule for \(id) in \(profile.title). It now follows the default: \(store.preferences.defaultAllow ? "allow" : "block")."
+                    ? "✓ Removed the rule for \(id) in \(profile.title). It now follows the default: \(store.preferences.newAppsMode(for: profile).rawValue)."
                     : "No rule for \(id) in \(profile.title).")
                 return
             }
@@ -148,15 +148,15 @@ struct KilobatCLI {
         case "rules" where args.count > 1 && ["add", "remove"].contains(args[1]):
             try FirewallCLI.rules(args)
         case "rules":
+            let store = TrafficStore(startMonitoring: false)
             let options = try ruleOptions(args, command: command)
             guard options.id == nil, options.minutes == nil else { throw CLIError("Use rules [--profile name] [--json].") }
-            let store = TrafficStore(startMonitoring: false)
             let profile = options.profile ?? store.preferences.profile
             if args.contains("--json") { print(String(decoding: try rulesJSON(store, profile: profile, app: await WiFiCLI.connection()), as: UTF8.self)); return }
             print("\(profile.rawValue)\(profile == store.preferences.profile ? " (active)" : "") · saved access rules")
             if profile == .unrestricted { print("Unrestricted allows every app; its rules apply only after switching to Essentials or Work."); return }
             let rules = store.preferences.rules[profile.rawValue] ?? [:]
-            print("Apps without a rule: \(store.preferences.defaultAllow ? "allow" : "block")")
+            print("Apps without a rule: \(store.preferences.newAppsMode(for: profile).rawValue)")
             for (id, allowed) in rules.sorted(by: { $0.key < $1.key }) { print("\(allowed ? "allow" : "block")  \(id)") }
             for (key, rule) in (store.preferences.temporaryRules ?? [:]).filter({ $0.key.hasPrefix(profile.rawValue + "|") && $0.value.expires > Date() }).sorted(by: { $0.key < $1.key }) {
                 print("\(rule.allowed ? "allow" : "block")  \(key.dropFirst(profile.rawValue.count + 1)) · until \(rule.expires.formatted(date: .omitted, time: .shortened))")
@@ -228,7 +228,7 @@ struct KilobatCLI {
         }
     }
 
-    static let version = "0.49.1"
+    static let version = "0.50.0"
 
     /// Rejects arguments a command doesn't know instead of silently ignoring them. `valued` flags take the next argument.
     static func allow(_ args: [String], _ flags: Set<String>, valued: Set<String> = []) throws {
@@ -408,9 +408,9 @@ struct KilobatCLI {
              "protocol": $0.transport ?? "any", "subdomains": !$0.isAddressRule && $0.exact != true, "range": $0.host.contains("/"),
              "expires": $0.expires.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull()] as [String: Any]
         }
-        let newApps = selected == .unrestricted ? "allow" : NewAppPolicy.mode(store.preferences).rawValue
-        let data: [String: Any] = ["profile": profile.lowercased(), "active": selected == store.preferences.profile, "defaultAllow": selected == .unrestricted || store.preferences.defaultAllow,
-                                   "newApps": newApps, "allowApple": store.preferences.allowApple == true, "rules": rules, "temporaryRules": temporary,
+        let newApps = selected == .unrestricted ? "allow" : store.preferences.newAppsMode(for: selected).rawValue
+        let data: [String: Any] = ["profile": profile.lowercased(), "active": selected == store.preferences.profile, "defaultAllow": selected == .unrestricted || [.allow, .alert].contains(store.preferences.newAppsMode(for: selected)),
+                                   "newApps": newApps, "allowApple": store.preferences.allowsApple(in: selected), "rules": rules, "temporaryRules": temporary,
                                    "askDestinations": (store.preferences.askDestinations ?? []).sorted(),
                                    "ruleHits": FirewallMoreCLI.ruleHits(store).filter { ($0["profile"] as? String).map { $0 == profile } ?? true },
                                    "connectionRules": connections, "blockedHosts": store.preferences.blockedHosts ?? [], "blocklistEntries": store.preferences.blockedDomains?.count ?? 0,

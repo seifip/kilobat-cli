@@ -651,13 +651,28 @@ import KilobatCore
                 read: { NewAppPolicy.mode($0.preferences).rawValue },
                 write: { store, value in _ = try FirewallCLI.setMode(store, newApps: value, allowApple: nil) }),
         Setting(key: "apple-software", values: "on|off", detail: "Let Apple's own software connect when new apps are asked about or blocked",
-                read: { $0.preferences.allowApple == true ? "on" : "off" }, write: { store, value in store.preferences.allowApple = try toggle(value) }),
+                read: { $0.preferences.allowsApple(in: $0.preferences.profile) ? "on" : "off" }, write: { store, value in store.preferences.setAllowsApple(try toggle(value), for: store.preferences.profile) }),
         Setting(key: "auto-travel", values: "on|off", detail: "Switch to Essentials on metered networks such as a phone hotspot",
                 read: { $0.preferences.autoHotspot ? "on" : "off" }, write: { store, value in store.preferences.autoHotspot = try toggle(value) }),
         Setting(key: "pause-updaters", values: "on|off", detail: "Block updater helpers such as Google Updater and macOS Software Update while the network is metered",
                 read: { UpdaterPause.enabled($0.preferences) ? "on" : "off" }, write: { store, value in store.preferences.pauseUpdaters = try toggle(value) ? nil : false }),
         Setting(key: "pause-cloud-sync", values: "on|off", detail: "Block Dropbox, Google Drive, OneDrive and other cloud storage clients while the network is metered; they catch up on an unmetered network",
                 read: { CloudSyncPause.enabled($0.preferences) ? "on" : "off" }, write: { store, value in store.preferences.pauseCloudSync = try toggle(value) ? nil : false }),
+        Setting(key: "cut-open-connections", values: "on|off|only:<app>[,<app>]", detail: "Being tested: close an app's open connections the moment a rule, the profile, a budget or the kill switch blocks it, instead of when it reconnects; only: limits it to some apps (rule keys such as process:nc)",
+                read: { store in
+                    guard store.preferences.cutOpenConnections == true else { return "off" }
+                    let only = store.preferences.cutOpenConnectionsOnly ?? []
+                    return only.isEmpty ? "on" : "only:" + only.joined(separator: ",")
+                },
+                write: { store, value in
+                    if value.lowercased().hasPrefix("only:") {
+                        let apps = value.dropFirst(5).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        guard !apps.isEmpty else { throw CLIError("Name at least one app after only:, such as only:process:nc.") }
+                        store.preferences.cutOpenConnections = true; store.preferences.cutOpenConnectionsOnly = apps.sorted()
+                    } else {
+                        store.preferences.cutOpenConnections = try toggle(value) ? true : nil; store.preferences.cutOpenConnectionsOnly = nil
+                    }
+                }),
         Setting(key: "kill-switch", values: "on|off", detail: "Pro: block new connections while the VPN is down; arms once the VPN has carried all traffic since boot (see kilobat vpn)",
                 read: { KillSwitchState.enabled($0.preferences) ? "on" : "off" },
                 write: { store, value in

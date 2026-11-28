@@ -338,6 +338,7 @@ public struct RuleInspector: @unchecked Sendable {
             return (String(localized: "Paused cloud sync", comment: "Rule inspector source"),
                     String(localized: "\(client) syncs files, paused while this network is metered", comment: "Rule inspector"),
                     RuleChange(.cloudSync, String(localized: "Settings › Filter & rules › Pause cloud sync", comment: "Rule inspector: where to change it"), command: "kilobat wifi set pause-cloud-sync off"))
+        case .networkRestriction, .inheritedRule: return (rulesList, match.reason.summary, appRules)
         case .appRule(let allowed):
             var text = allowed ? String(localized: "\(name) is allowed in \(profile)", comment: "Rule inspector: an app rule, e.g. Slack is allowed in Work")
                                : String(localized: "\(name) is blocked in \(profile)", comment: "Rule inspector: an app rule, e.g. Slack is blocked in Travel")

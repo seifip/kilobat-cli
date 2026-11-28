@@ -71,6 +71,8 @@ extension FilterPolicy.Reason {
         case .quota: "quota"
         case .updaterPaused: "updaterPaused"
         case .syncPaused: "syncPaused"
+        case .inheritedRule: "inheritedRule"
+        case .networkRestriction: "networkRestriction"
         case .appRule: "appRule"
         case .recentDecision: "approval"
         case .appleSoftware: "appleSoftware"
@@ -132,6 +134,8 @@ extension DecisionTrace.Match: Codable {
         case "quota": reason = .quota(try text(.app))
         case "updaterPaused": reason = .updaterPaused(try text(.helper))
         case "syncPaused": reason = .syncPaused(try text(.helper))
+        case "inheritedRule": reason = .inheritedRule(try text(.app), try allowed())
+        case "networkRestriction": reason = .networkRestriction(try text(.app))
         case "appRule":
             if let team = try values.decodeIfPresent(String.self, forKey: .team) { reason = .teamRule(team: team, allowed: try allowed()) }
             else { reason = .appRule(try allowed()) }
@@ -164,6 +168,8 @@ extension DecisionTrace.Match: Codable {
         case .temporaryRule(let rule): try values.encode(rule.allowed, forKey: .allowed); try values.encode(rule.expires, forKey: .expires); try values.encodeIfPresent(rule.pid, forKey: .pid)
         case .quota(let key): try values.encode(key, forKey: .app)
         case .updaterPaused(let helper), .syncPaused(let helper): try values.encode(helper, forKey: .helper)
+        case .networkRestriction(let key): try values.encode(key, forKey: .app)
+        case .inheritedRule(let key, let allowed): try values.encode(key, forKey: .app); try values.encode(allowed, forKey: .allowed)
         case .appRule(let allowed), .recentDecision(let allowed), .newAppDefault(let allowed): try values.encode(allowed, forKey: .allowed)
         case .subscribedList(let entry, let list): try values.encode(entry, forKey: .entry); try values.encode(list, forKey: .list)
         case .teamRule(let team, let allowed): try values.encode(allowed, forKey: .allowed); try values.encode(team, forKey: .team)

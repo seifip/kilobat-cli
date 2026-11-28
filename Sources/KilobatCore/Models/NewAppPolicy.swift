@@ -4,7 +4,7 @@ import Foundation
 /// block. Stored as `askNewApps`, `defaultAllow` and `alertNewApps`, so a Kilobat that predates alert mode reads an
 /// alert profile as allow.
 public enum NewAppPolicy {
-    public enum Mode: String, CaseIterable, Sendable {
+    public enum Mode: String, CaseIterable, Codable, Sendable {
         case allow, alert, ask, block
 
         public var title: String {
@@ -24,10 +24,14 @@ public enum NewAppPolicy {
 
     /// Whether the filter needs someone polling for prompts: new apps are asked about, or an app asks about destinations.
     public static func asks(_ preferences: SavedPreferences) -> Bool {
-        preferences.profile != .unrestricted && (preferences.askNewApps == true || !(preferences.askDestinations ?? []).isEmpty)
+        preferences.profile != .unrestricted && (mode(preferences) == .ask || !(preferences.askDestinations ?? []).isEmpty)
     }
 
     public static func mode(_ preferences: SavedPreferences) -> Mode {
+        preferences.newAppsMode(for: preferences.profile)
+    }
+
+    static func legacyMode(_ preferences: SavedPreferences) -> Mode {
         if preferences.askNewApps == true { return .ask }
         guard preferences.defaultAllow else { return .block }
         return preferences.alertNewApps == true ? .alert : .allow

@@ -55,17 +55,32 @@ public struct FilterPolicy: Sendable {
     public var teamsBlockedApps: Set<String> = []
     public var defaultAllow = false
     public var askNewApps = false
+    /// Connections that were let through stay with the filter, and one that a rule, the profile, a budget or the kill
+    /// switch starts to block is closed at once instead of living on until the app reconnects.
+    public var cutsOpenConnections = false
+    /// While that is being tried out: only these apps' connections (rule keys). Empty is every app's.
+    public var cutOnly: Set<String> = []
     /// Alert mode: apps without a rule connect (with `defaultAllow`), and the filter lists them for review.
     public var alertNewApps = false
     /// Rule keys of apps that ask before reaching a destination their rules don't cover.
     public var askDestinations: Set<String> = []
     public var allowApple = false
     public var profile = ""
-    public var rules: [String: Bool] = [:] { didSet { compileDeveloperRules() } }
+    public var rules: [String: Bool] = [:] { didSet { compileAppRules() } }
     /// Developer rules (`team:<Team ID>` keys among `rules`) by Team ID, kept apart once instead of per flow.
     public private(set) var developerRules: [String: Bool] = [:]
-    private mutating func compileDeveloperRules() {
+    private var hasScopedRules = false
+    private var hasDomainRules = false
+    private mutating func compileAppRules() {
+        hasScopedRules = rules.keys.contains { $0.hasPrefix("owner:") || $0.hasPrefix("agent:") }
+        hasDomainRules = rules.keys.contains { $0.hasPrefix("domain:") }
         developerRules = rules.reduce(into: [:]) { output, item in if let team = DeveloperRule.team(item.key) { output[team] = item.value } }
+    }
+    public var guardedKeys: Set<String> = []
+    public var restrictedKeys: Set<String> = []
+    public var requiresVPN = false
+    public var usesScopedIdentity: Bool {
+        cutsOpenConnections || !guardedKeys.isEmpty || !restrictedKeys.isEmpty || hasScopedRules
     }
     public var temporary: [String: TemporaryRule] = [:]
     public var connectionRules: [ConnectionRule] = [] { didSet { compileConnectionRules() } }
@@ -87,7 +102,7 @@ public struct FilterPolicy: Sendable {
     public var protection = ProtectionSettings()
 
     public var inspectsHostnames: Bool {
-        protection.active || (!unrestricted && (!blockedEntries.isEmpty || connectionRules.contains { !$0.allowed }))
+        restrictedKeys.contains(where: { $0.hasPrefix("domain:") }) || hasDomainRules || protection.active || (!unrestricted && (!blockedEntries.isEmpty || connectionRules.contains { !$0.allowed }))
     }
 
     public init() {}
@@ -102,6 +117,7 @@ public struct FilterPolicy: Sendable {
     /// The configuration as saved, before its lease is checked: what `FilterPolicyCache` keeps. It reads nothing
     /// but the configuration, so equal configurations give equal policies whenever they are parsed.
     init(saved configuration: [String: Any]) {
+        requiresVPN = configuration["requiresVPN"] as? Bool == true
         enabled = configuration["enabled"] as? Bool ?? false
         unrestricted = configuration["unrestricted"] as? Bool == true
         budgetReached = configuration["budgetReached"] as? Bool == true
@@ -111,6 +127,8 @@ public struct FilterPolicy: Sendable {
         stateLease = StateLease(configuration["stateLease"] as? [String: Any])
         defaultAllow = configuration["defaultAllow"] as? Bool ?? false
         askNewApps = configuration["askNewApps"] as? Bool == true
+        cutsOpenConnections = configuration["cutOpenConnections"] as? Bool == true
+        cutOnly = Set(configuration["cutOpenConnectionsOnly"] as? [String] ?? [])
         alertNewApps = configuration["alertNewApps"] as? Bool == true
         askDestinations = Set(configuration["askDestinations"] as? [String] ?? [])
         allowApple = configuration["allowApple"] as? Bool == true
@@ -132,7 +150,7 @@ public struct FilterPolicy: Sendable {
         // Property observers don't run inside an initialiser.
         compileBlocklist()
         compileConnectionRules()
-        compileDeveloperRules()
+        compileAppRules()
     }
 
     /// This policy as it applies at `uptime` in `boot`. What the app worked out lapses with its lease; a configuration
@@ -158,6 +176,8 @@ public struct FilterPolicy: Sendable {
         /// The app's process id (from its audit token), for rules that last until it quits; nil when unknown.
         public var pid: Int32?
         /// "tcp" or "udp"; nil when unknown, which only rules for any protocol match.
+        public var ownerRule: String?
+        public var agentRule: String?
         public var transport: String?
         public init(app: String?, process: String, host: String?, address: String? = nil, port: String? = nil, direction: String = "outgoing", via: String? = nil,
                     pid: Int32? = nil, transport: String? = nil) {
@@ -190,6 +210,8 @@ public struct FilterPolicy: Sendable {
         /// An updater helper on a metered network; carries the helper's name.
         case updaterPaused(String)
         case syncPaused(String)
+        case networkRestriction(String)
+        case inheritedRule(String, Bool)
         case appRule(Bool)
         case recentDecision(Bool)
         case appleSoftware
@@ -221,6 +243,8 @@ public struct FilterPolicy: Sendable {
             case .quota: "App limit reached"
             case .updaterPaused: UpdaterHelpers.reason
             case .syncPaused: CloudSyncClients.reason
+            case .networkRestriction(let key): "Outside allowed networks (" + key + ")"
+            case .inheritedRule(let key, let allowed): (allowed ? "Allowed by " : "Blocked by ") + key
             case .appRule(let allowed): allowed ? "App allow rule" : "App block rule"
             case .recentDecision(let allowed): allowed ? "Allowed when asked" : "Blocked when asked"
             case .appleSoftware: "Apple software"
@@ -251,9 +275,48 @@ public struct FilterPolicy: Sendable {
         let decision = rules.decide(flow, index: index, agent: agent)
         guard decision.verdict == .block else { return nil }
         switch decision.reason {
-        case .protection, .blocklist, .subscribedList, .connectionRule: return (decision.reason, rules.trace(flow, index: index, agent: agent))
+        case .protection, .blocklist, .subscribedList, .connectionRule, .networkRestriction, .inheritedRule: return (decision.reason, rules.trace(flow, index: index, agent: agent))
         default: return nil
         }
+    }
+
+    /// Whether a connection of this app that is let through stays with the filter, so it can be closed later.
+    public func watches(app: String, process: String) -> Bool {
+        enabled && cutsOpenConnections && (cutOnly.isEmpty || cutOnly.contains(app) || cutOnly.contains("process:" + process))
+    }
+
+    public func guarded(_ flow: Flow) -> Bool {
+        guard !guardedKeys.isEmpty else { return false }
+        let source = [flow.app, flow.agentRule, flow.ownerRule, flow.app.map(ProfileRuleIdentity.owner)].compactMap { $0 }
+        return (source + ProcessRuleKey.keys("process:" + flow.process) + ProfileRuleIdentity.domains(matching: flow.host ?? flow.address)).contains(where: guardedKeys.contains)
+    }
+
+    public func watches(_ flow: Flow) -> Bool {
+        guard enabled, let app = flow.app else { return false }
+        return guarded(flow) || watches(app: app, process: flow.process)
+            || (cutsOpenConnections && [flow.ownerRule, flow.agentRule].compactMap { $0 }.contains(where: cutOnly.contains))
+    }
+
+    /// The reason an open connection, let through when it started, must now be closed; nil leaves it open. The
+    /// person's rules, the profile's default, a budget, an app limit, a pause on a metered network and the kill switch
+    /// close a connection the moment they block it. Protection's lists judge a connection only when it opens, and a
+    /// connection that would merely be asked about stays open.
+    public func closes(_ flow: Flow, now: Date = Date(), appleSigned: () -> Bool = { false }, recentDecision: Bool? = nil,
+                       tunnelUp: (String) -> Bool = { _ in true }, team: () -> String? = { nil }) -> Reason? {
+        guard enabled else { return nil }
+        let decision = decide(flow, now: now, appleSigned: appleSigned, recentDecision: recentDecision, tunnelUp: tunnelUp, team: team)
+        guard decision.verdict == .block else { return nil }
+        switch decision.reason {
+        case .appRule, .temporaryRule, .teamRule, .newAppDefault, .recentDecision, .connectionRule, .blocklist, .subscribedList,
+             .budget, .quota, .updaterPaused, .syncPaused, .killSwitch, .networkRestriction, .inheritedRule: return decision.reason
+        default: return nil
+        }
+    }
+
+    /// When the open connections need another look although the saved policy hasn't changed: the earliest end of a
+    /// timed rule after `since`, and whether the kill switch blocks right now.
+    public func nextTimedChange(after since: Date) -> Date? {
+        temporary.values.map(\.expires).filter { $0 > since }.min()
     }
 
     /// The decision for a flow. `appleSigned` is asked only when it matters, because checking a signature
@@ -286,6 +349,7 @@ public struct FilterPolicy: Sendable {
     public func ruleHitKey(_ flow: Flow, reason: Reason) -> String? {
         switch reason {
         case .connectionRule(let rule): return RuleHitKey.destination(rule.id)
+        case .inheritedRule(let key, _): return RuleHitKey.app(profile: profile, key: key)
         case .appRule:
             guard let app = flow.app, let key = ([app] + ProcessRuleKey.keys("process:" + flow.process)).first(where: { rules[$0] != nil }) else { return nil }
             return RuleHitKey.app(profile: profile, key: key)
@@ -315,6 +379,10 @@ public struct FilterPolicy: Sendable {
         }
         if let app = flow.app, teamsBlockedApps.contains(app) { _ = apply(.block, .appRule(false)); return decided! }
         guard enabled else { _ = apply(.allow, .filterOff); return decided! }
+        let domains = (hasDomainRules || !restrictedKeys.isEmpty) ? ProfileRuleIdentity.domains(matching: flow.host ?? flow.address) : []
+        if !restrictedKeys.isEmpty, let key = ([flow.app, flow.agentRule, flow.ownerRule, flow.app.map(ProfileRuleIdentity.owner)].compactMap { $0 } + ProcessRuleKey.keys("process:" + flow.process) + domains).first(where: restrictedKeys.contains) {
+            if apply(.block, .networkRestriction(key)) { return decided! }
+        }
         // Before every rule: an allow rule for an app mustn't leak it past a VPN that is down. What the VPN needs to
         // reconnect goes through even where a profile would otherwise block it; local traffic still follows the rules.
         if killSwitch.blocks(now: now, tunnelUp: tunnelUp) {
@@ -334,6 +402,9 @@ public struct FilterPolicy: Sendable {
             trace.note(.allow, .siteAllowed(site))
         }
         if unrestricted, apply(.allow, .unrestricted) { return decided! }
+        // A group block also holds for helpers first launched after it was written.
+        let inherited = [flow.ownerRule, flow.agentRule, hasScopedRules ? flow.app.map(ProfileRuleIdentity.owner) : nil].compactMap { $0 }
+        if let key = (inherited + domains).first(where: { rules[$0] == false }), apply(.block, .inheritedRule(key, false)) { return decided! }
         if let app = flow.app, !compiledRules.isEmpty {
             // The flow's address is parsed once, and only when a rule names an address or range.
             let ip = rulesHaveRanges ? (flow.address.flatMap(AddressRange.parse) ?? flow.host.flatMap(AddressRange.parse)) : nil
@@ -381,6 +452,7 @@ public struct FilterPolicy: Sendable {
         }
         let saved = keys.lazy.compactMap({ rules[$0] }).first
         if let saved, saved ? allowOrAsk(.appRule(true)) : apply(.block, .appRule(false)) { return decided! }
+        if let key = (inherited + domains).first(where: { rules[$0] == true }), allowOrAsk(.inheritedRule(key, true)) { return decided! }
         // An answer given moments ago stands in for the saved rule until it arrives.
         if saved == nil, let recentDecision, apply(recentDecision ? .allow : .block, .recentDecision(recentDecision)) { return decided! }
         // A rule for everything the app's developer signed stands in for a rule of its own.
@@ -410,6 +482,25 @@ public final class FilterPolicyCache: @unchecked Sendable {
     public func policy(for configuration: [String: Any], boot: String = StateLease.currentBoot,
                        uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> FilterPolicy {
         saved(configuration).leased(boot: boot, uptime: uptime)
+    }
+
+    /// The data provider asks again at connection time, independently of the menu bar's last snapshot.
+    public func onNetwork(_ current: String?, configuration: [String: Any]) -> FilterPolicy {
+        var choice = configuration
+        if current == nil || current != configuration["activeNetwork"] as? String,
+           let policies = configuration["networkPolicies"] as? [String: [String: Any]] {
+            let fallback = (configuration["fallbackProfile"] as? String).flatMap { policies[$0] }
+            let assigned = current.flatMap { (configuration["networkBindings"] as? [String: String])?[$0] }.flatMap { policies[$0] }
+            if let selectedPolicy = assigned ?? fallback { choice = selectedPolicy }
+        }
+        var policy = self.policy(for: choice)
+        if let restrictions = configuration["allowedRuleNetworks"] as? [String: [String]] {
+            policy.guardedKeys = Set(restrictions.keys)
+            policy.restrictedKeys = Set(restrictions.compactMap { key, networks in
+                current.map(networks.contains) == true ? nil : key
+            })
+        }
+        return policy
     }
 
     private func saved(_ configuration: [String: Any]) -> FilterPolicy {

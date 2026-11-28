@@ -25,7 +25,9 @@ public struct PolicySyncSchedule {
         public var preferences: SavedPreferences
         public var network: String
         public var metered: Bool
-        public init(preferences: SavedPreferences, network: String, metered: Bool) {
+        public var confirmedRouteRevision: Int
+        public init(preferences: SavedPreferences, network: String, metered: Bool, confirmedRouteRevision: Int = 0) {
+            self.confirmedRouteRevision = confirmedRouteRevision
             self.preferences = preferences; self.network = network; self.metered = metered
         }
     }

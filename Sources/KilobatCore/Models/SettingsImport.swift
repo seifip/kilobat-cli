@@ -251,6 +251,12 @@ public struct SettingsImportPlan: Equatable {
         var fast = reader().fastNetworks, fastChanged = false
         var places = reader().places, placesChanged = false
         if ticked.contains(.networks) {
+            for (key, networks) in (backup.allowedRuleNetworks ?? [:]).sorted(by: { $0.key < $1.key }) {
+                if next.allowedRuleNetworks?[key] != networks {
+                    next.allowedRuleNetworks = (next.allowedRuleNetworks ?? [:]).merging([key: networks]) { $1 }
+                    line(.changed, .networks, String(localized: "Allowed networks for \(key): \(networks.count)"), pro: true)
+                }
+            }
             for network in backup.networks ?? [] {
                 let key = network.key.trimmingCharacters(in: .whitespaces)
                 let name = network.name ?? knownNetworks[key] ?? key
@@ -398,7 +404,7 @@ public struct SettingsImportPlan: Equatable {
         self.wants = wants
     }
 
-    static func allowsNewApps(_ preferences: SavedPreferences) -> Bool { preferences.askNewApps != true && preferences.defaultAllow }
+    static func allowsNewApps(_ preferences: SavedPreferences) -> Bool { [.allow, .alert].contains(preferences.newAppsMode(for: preferences.profile)) }
 
     static func leftAsIs(_ setting: String, _ value: String) -> String {
         String(localized: "\(setting): left as it is, “\(value)” isn’t a choice", comment: "Settings import note: a value this version doesn't accept")

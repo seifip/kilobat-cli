@@ -12,6 +12,11 @@ import Observation
     #endif
     public private(set) var hostnames: [String: String] = [:]
     public private(set) var error: String?
+    /// The filter hasn't answered for a while (`unreachableAfter`): nothing can be asked about, so new apps connect
+    /// as if allowed, and blocked connections aren't reported. Momentary gaps, as while an update replaces it, don't count.
+    public private(set) var unreachable = false
+    private var failingSince: Date?
+    static let unreachableAfter: TimeInterval = 20
     /// An app an agent or the command line asked to allow. Only the person at the Mac confirms it.
     public var requested: String?
     public init() {}
@@ -107,22 +112,35 @@ import Observation
     /// Swift would stop the app the moment one ran off the main thread.
     private func call(_ body: (FilterEventService, @escaping @Sendable (Data) -> Void) -> Void) async -> Data? {
         guard let team = FilterSigning.team() else { return nil }
-        let client = NSXPCConnection(machServiceName: team + ".co.seifi.kilobat.filter", options: .privileged)
+        var failure: Error = CocoaError(.featureUnsupported)
+        // One name once a filter has answered on it; otherwise each name a filter of this or an earlier build may use.
+        for name in FilterService.names(team: team) {
+            switch await call(name, team: team, body) {
+            case .success(let data):
+                FilterService.reached(name); error = nil; failingSince = nil
+                if unreachable { unreachable = false }
+                return data.count <= 2_000_000 ? data : nil
+            case .failure(let failed): FilterService.failed(name); failure = failed
+            }
+        }
+        error = failure.localizedDescription
+        let since = failingSince ?? Date(); failingSince = since
+        if !unreachable, Date().timeIntervalSince(since) > Self.unreachableAfter { unreachable = true }
+        return nil
+    }
+    private func call(_ name: String, team: String, _ body: (FilterEventService, @escaping @Sendable (Data) -> Void) -> Void) async -> Result<Data, Error> {
+        let client = NSXPCConnection(machServiceName: name, options: .privileged)
         client.remoteObjectInterface = NSXPCInterface(with: FilterEventService.self)
         client.setCodeSigningRequirement(FilterSigning.requirement(team: team, bundle: "co.seifi.kilobat.filter"))
         client.resume()
         defer { client.invalidate() }
-        let result: Result<Data, Error> = await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             let once = Once(continuation)
             guard let proxy = client.remoteObjectProxyWithErrorHandler({ @Sendable error in once.resume(.failure(error)) }) as? FilterEventService else {
                 once.resume(.failure(CocoaError(.featureUnsupported))); return
             }
             body(proxy) { @Sendable data in once.resume(.success(data)) }
             Task { try? await Task.sleep(for: .seconds(4)); once.resume(.failure(CocoaError(.fileReadUnknown))) }
-        }
-        switch result {
-        case .success(let data): error = nil; return data.count <= 2_000_000 ? data : nil
-        case .failure(let failure): error = failure.localizedDescription; return nil
         }
     }
 }

@@ -167,6 +167,7 @@ extension SavedPreferences {
         definitions.append(ProfileDefinition(id: id, name: name, symbol: symbol.flatMap { ProfileSymbols.choices.contains($0) ? $0 : nil }))
         profileDefinitions = definitions
         if let source, source.keepsRules {
+            if let options = profileOptions?[source.rawValue] { profileOptions?[id] = options }
             if let saved = rules[source.rawValue], !saved.isEmpty { rules[id] = saved }
             let copies = (connectionRules ?? []).filter { $0.profile == source.rawValue && $0.expires == nil }.map {
                 $0.copy(profile: id)
@@ -201,6 +202,8 @@ extension SavedPreferences {
         profileDefinitions?.removeAll { $0.id == id }
         if profileDefinitions?.isEmpty == true { profileDefinitions = nil }
         rules[id] = nil
+        profileOptions?[id] = nil
+        if fallbackProfile == id { fallbackProfile = nil }
         connectionRules?.removeAll { $0.profile == id }
         for key in (temporaryRules ?? [:]).keys where key.hasPrefix(id + "|") { temporaryRules?[key] = nil }
         networkProfiles = networkProfiles?.filter { $0.value != id }
@@ -259,6 +262,7 @@ extension SavedPreferences {
             if known.contains(custom), profile == .work { profile = NetworkProfile(stored: custom) }
             customProfile = nil
         }
+        if let fallbackProfile, !known.contains(fallbackProfile) { self.fallbackProfile = nil }
         if !known.contains(profile.rawValue) { profile = .work }
         if let from = autoProfileFrom, !known.contains(from) { autoProfileFrom = NetworkProfile.work.rawValue }
         if let networks = networkProfiles, networks.values.contains(where: { !known.contains($0) }) { networkProfiles = networks.filter { known.contains($0.value) } }

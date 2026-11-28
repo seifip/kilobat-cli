@@ -412,10 +412,11 @@ public enum SettingsFile {
         "domainExceptions": .rules, "askNewApps": .rules, "defaultAllow": .rules, "allowApple": .rules, "alertNewApps": .rules, "askDestinations": .rules, "developerNames": .rules,
         // Subscriptions download from addresses the person chose, so a settings file never turns them on; the log is per session.
         "blocklistSubscriptions": .never, "connectionLog": .never, "connectionLogBrowsers": .never,
-        "networkProfiles": .perNetwork, "limitGB": .perNetwork, "budgetCycle": .perNetwork, "networkLimits": .perNetwork, "networkCycles": .perNetwork,
+        "profileOptions": .rules, "fallbackProfile": .rules, "allowedRuleNetworks": .perNetwork, "networkProfiles": .perNetwork, "limitGB": .perNetwork, "budgetCycle": .perNetwork, "networkLimits": .perNetwork, "networkCycles": .perNetwork,
         "networkBudgetModes": .perNetwork, "networkCost": .perNetwork, "networkFastestDNS": .perNetwork,
         "quotas": .export, "blocklistName": .informational,
         "temporaryRules": .never, "profile": .never, "customProfile": .never, "autoProfileFrom": .never, "profileScheduleState": .never, "dataPacks": .never,
+        "cutOpenConnections": .never, "cutOpenConnectionsOnly": .never,
         "focusPausesUpdaters": .never, "killSwitchAllowedUntil": .never, "blockedDomains": .never, "destinationHistory": .never, "schema": .never,
     ]
 
@@ -505,6 +506,7 @@ public struct SettingsBackup: Equatable, Sendable {
     public var rules: RuleBackup?
     /// Readable names to values; see `SettingsFile.entries`.
     public var settings: [String: SettingsValue] = [:]
+    public var allowedRuleNetworks: [String: [String]]?
     public var networks: [SettingsNetwork]?
     /// The file was a rules file, not a settings file.
     public var rulesOnly = false
@@ -542,7 +544,7 @@ public struct SettingsBackup: Equatable, Sendable {
         if value(at: "appLimits")?.array?.isEmpty == false { held.insert(.budgets) }
         if value(at: "provider") != nil { held.insert(.provider) }
         if value(at: "protection.blocklistName") != nil { held.insert(.protection) }
-        if networks?.isEmpty == false { held.insert(.networks) }
+        if networks?.isEmpty == false || allowedRuleNetworks != nil { held.insert(.networks) }
         return SettingsArea.allCases.filter(held.contains)
     }
 
@@ -580,6 +582,7 @@ public struct SettingsBackup: Equatable, Sendable {
             if !object.isEmpty { set(.object(object), at: "provider") }
         }
         if areas.contains(.networks) {
+            allowedRuleNetworks = preferences.allowedRuleNetworks
             let list = reader.networks(knownNetworks: knownNetworks, current: currentNetwork)
             networks = list.isEmpty ? nil : list
         }
@@ -591,6 +594,7 @@ public struct SettingsBackup: Equatable, Sendable {
         if let writtenBy { root["writtenBy"] = .string(writtenBy) }
         if let rules { root["rules"] = try JSONDecoder().decode(SettingsValue.self, from: rules.data()) }
         if !settings.isEmpty { root["settings"] = .object(settings) }
+        if let allowedRuleNetworks { root["allowedRuleNetworks"] = try SettingsValue.of(allowedRuleNetworks) }
         if let networks { root["networks"] = try SettingsValue.of(networks) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -623,7 +627,7 @@ public struct SettingsBackup: Equatable, Sendable {
         backup.version = version
         if let text = root["exported"]?.string { backup.exported = ISO8601DateFormatter().date(from: text) }
         backup.writtenBy = root["writtenBy"]?.string
-        backup.unknown = root.keys.filter { !["format", "version", "exported", "writtenBy", "rules", "settings", "networks"].contains($0) }.sorted()
+        backup.unknown = root.keys.filter { !["format", "version", "exported", "writtenBy", "rules", "settings", "networks", "allowedRuleNetworks"].contains($0) }.sorted()
         if let rules = root["rules"] {
             guard rules.object != nil else { throw SettingsBackupError.unreadable }
             do { backup.rules = try RuleBackup.parse(JSONEncoder().encode(rules)) }
@@ -633,6 +637,13 @@ public struct SettingsBackup: Equatable, Sendable {
             guard let object = settings.object else { throw SettingsBackupError.unreadable }
             backup.settings = object
             try backup.check()
+        }
+        if let value = root["allowedRuleNetworks"] {
+            let guards = try value.decoded([String: [String]].self)
+            guard guards.count <= 10_000, guards.allSatisfy({ key, networks in
+                RuleBackup.validAppRule(key) && networks.count <= 100 && networks.allSatisfy { !$0.isEmpty && $0 != "unknown" && $0.count <= 200 }
+            }) else { throw SettingsBackupError.unreadable }
+            backup.allowedRuleNetworks = guards
         }
         if let networks = root["networks"] {
             guard let list = networks.array else { throw SettingsBackupError.unreadable }

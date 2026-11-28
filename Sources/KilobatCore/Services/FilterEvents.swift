@@ -540,3 +540,68 @@ final class ApprovalQueue<Flow>: @unchecked Sendable {
         for flow in expired { resume(flow, false) }
     }
 }
+
+/// Connections the filter let through and still holds on to, so one that starts to be blocked can be closed. A flow is
+/// kept weakly: the system releases it when the connection ends, and its entry goes with it. Bounded, so a table that
+/// is full leaves new connections as they were before: allowed, and not closable later.
+public final class OpenFlowTable<Flow: AnyObject>: @unchecked Sendable {
+    public struct Entry {
+        public let id: UUID
+        public fileprivate(set) weak var flow: Flow?
+        public var info: FilterPolicy.Flow
+        /// The app's audit token, for the checks a decision may ask for (Apple's signature, a developer rule's Team ID).
+        public let token: Data
+        public let team: String?
+    }
+    private let lock = NSLock()
+    private var entries: [UUID: Entry] = [:]
+    public let capacity: Int
+    public init(capacity: Int = 16_384) { self.capacity = max(1, capacity) }
+
+    public var count: Int { lock.withLock { entries.count } }
+    public func contains(_ id: UUID) -> Bool { lock.withLock { entries[id] != nil } }
+
+    /// False when the table is full of connections that are still open.
+    @discardableResult public func insert(_ flow: Flow, id: UUID, info: FilterPolicy.Flow, token: Data, team: String?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if entries[id] == nil, entries.count >= capacity {
+            entries = entries.filter { $0.value.flow != nil }
+            if entries.count >= capacity { return false }
+        }
+        entries[id] = Entry(id: id, flow: flow, info: info, token: token, team: team)
+        return true
+    }
+    /// The server name read from the connection's first bytes, for destination rules.
+    public func setHost(_ host: String, for id: UUID) { lock.withLock { entries[id]?.info.host = host } }
+    public func remove(_ id: UUID) { lock.withLock { entries[id] = nil } }
+    /// The connections still open; entries whose connection has ended are dropped on the way.
+    public func open() -> [Entry] {
+        lock.lock(); defer { lock.unlock() }
+        entries = entries.filter { $0.value.flow != nil }
+        return Array(entries.values)
+    }
+}
+
+/// When the filter looks over its open connections again: the saved policy changed, a timed rule ran out, or the kill
+/// switch started to block. Everything else leaves them alone, so the look costs nothing while nothing changes.
+public struct OpenFlowSweepTrigger {
+    private var configuration: NSDictionary?
+    private var lastSweep = Date.distantPast
+    private var killSwitchBlocked = false
+    private var previousProfile = ""
+    private var previousRestrictions: Set<String> = []
+    public init() {}
+
+    public mutating func due(configuration: [String: Any], policy: FilterPolicy, tunnelUp: (String) -> Bool, now: Date = Date()) -> Bool {
+        let blocked = policy.killSwitch.blocks(now: now, tunnelUp: tunnelUp)
+        defer { killSwitchBlocked = blocked; previousProfile = policy.profile; previousRestrictions = policy.restrictedKeys }
+        var due = (blocked && !killSwitchBlocked) || policy.profile != previousProfile || policy.restrictedKeys != previousRestrictions
+        if self.configuration?.isEqual(to: configuration) != true {
+            self.configuration = NSDictionary(dictionary: configuration, copyItems: true)
+            due = true
+        }
+        if let expiry = policy.nextTimedChange(after: lastSweep), expiry <= now { due = true }
+        if due { lastSweep = now }
+        return due
+    }
+}

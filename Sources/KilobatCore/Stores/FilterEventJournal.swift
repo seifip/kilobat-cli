@@ -118,17 +118,30 @@ public struct ProtectionActivity {
     }
     public func refresh() {
         guard connection == nil, let team = FilterSigning.team() else { return }
+        refresh(team: team, names: FilterService.names(team: team))
+    }
+    /// Asks the filter on the first of `names`; a name that doesn't answer hands over to the next.
+    private func refresh(team: String, names: [String]) {
+        guard let name = names.first else { return }
+        let rest = Array(names.dropFirst())
         let id = UUID(); requestID = id
-        let client = NSXPCConnection(machServiceName: team + ".co.seifi.kilobat.filter", options: .privileged)
+        let client = NSXPCConnection(machServiceName: name, options: .privileged)
         client.remoteObjectInterface = NSXPCInterface(with: FilterEventService.self)
         client.setCodeSigningRequirement(FilterSigning.requirement(team: team, bundle: "co.seifi.kilobat.filter"))
         connection = client; client.resume()
-        let proxy = client.remoteObjectProxyWithErrorHandler { @Sendable [weak self] error in
-            Task { @MainActor in self?.finish(id, error: error.localizedDescription) }
+        let failed: @MainActor (String) -> Void = { [weak self] message in
+            guard let self, self.requestID == id else { return }
+            FilterService.failed(name)
+            self.finish(id, error: message)
+            if !rest.isEmpty { self.refresh(team: team, names: rest) }
+        }
+        let proxy = client.remoteObjectProxyWithErrorHandler { @Sendable error in
+            Task { @MainActor in failed(error.localizedDescription) }
         } as? FilterEventService
         proxy?.recentEvents { @Sendable [weak self] data in
             Task { @MainActor in
                 guard let self, self.requestID == id else { return }
+                FilterService.reached(name)
                 do {
                     guard data.count <= 2_000_000 else { throw CocoaError(.coderReadCorrupt) }
                     try self.ingest(JSONDecoder().decode([FilterEvent].self, from: data))
@@ -136,7 +149,7 @@ public struct ProtectionActivity {
                 } catch { self.finish(id, error: error.localizedDescription) }
             }
         }
-        Task { [weak self] in try? await Task.sleep(for: .seconds(4)); self?.finish(id, error: String(localized: "Filter event connection timed out.")) }
+        Task { try? await Task.sleep(for: .seconds(4)); failed(String(localized: "Filter event connection timed out.")) }
     }
     private func finish(_ id: UUID, error: String?) {
         guard requestID == id else { return }

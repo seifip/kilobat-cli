@@ -119,15 +119,15 @@ import KilobatCore
         let preferences = store.preferences
         return ["profile": preferences.profile.rawValue.lowercased(),
                 "newApps": preferences.profile == .unrestricted ? "allow" : NewAppPolicy.mode(preferences).rawValue,
-                "allowApple": preferences.allowApple == true, "blockedHosts": preferences.blockedHosts ?? []]
+                "allowApple": preferences.allowsApple(in: preferences.profile), "blockedHosts": preferences.blockedHosts ?? []]
     }
 
     static func setMode(_ store: TrafficStore, newApps: String?, allowApple: Bool?) throws -> [String: Any] {
         if let newApps {
             guard let mode = NewAppPolicy.Mode(rawValue: newApps) else { throw CLIError("Choose allow, alert, ask or block.") }
-            mode.apply(to: &store.preferences)
+            store.preferences.setNewAppsMode(mode, for: store.preferences.profile)
         }
-        if let allowApple { store.preferences.allowApple = allowApple }
+        if let allowApple { store.preferences.setAllowsApple(allowApple, for: store.preferences.profile) }
         return mode(store).merging(["saved": true]) { $1 }
     }
 

@@ -44,6 +44,17 @@ public struct AppTraffic: Identifiable {
     public var processIDs: [Int32] = []
     public var ownerPath: String? = nil
     public var bundlePath: String?
+    /// The agent rule follows versioned command-line executables across updates.
+    public var stableRuleKey: String {
+        guard let agent = AgentIdentifier.identify(path: executablePath ?? bundlePath, name: name), !agent.app else { return id }
+        return ProfileRuleIdentity.agent(agent.id)
+    }
+
+    public var owningRuleKey: String? {
+        let path = ownerPath ?? bundlePath.flatMap(ProcessOwnership.outerApplication) ?? ProcessOwnership.helperApplication(for: executablePath ?? bundlePath)
+        return path.flatMap(ProfileRuleIdentity.bundleID(at:)).map(ProfileRuleIdentity.owner)
+    }
+
     /// Everything the app moved, local network included; `local` and `tunnel` say how much of it was which.
     public var received: UInt64 = 0
     public var sent: UInt64 = 0
@@ -107,6 +118,7 @@ public struct NetworkSession: Codable, Sendable {
     public var sent: UInt64 = 0
     /// False for a network Kilobat couldn't tell apart from others, such as Wi-Fi whose name macOS hid; nil when it could.
     public var identified: Bool? = nil
+    public var routeSignature: String? = nil
     public var local: UInt64? = nil
     public var unattributed: UInt64? = nil
     public var budgetSession: UUID? = nil
@@ -154,6 +166,9 @@ public struct SavedPreferences: Codable, Equatable {
     public var destinationHistory: DestinationHistorySettings? = nil
     public var rules: [String: [String: Bool]] = [:]
     public var limitGB: Double = 5
+    public var fallbackProfile: String? = nil
+    public var profileOptions: [String: ProfileOptions]? = nil
+    public var allowedRuleNetworks: [String: [String]]? = nil
     public var autoHotspot: Bool = true
     public var defaultAllow: Bool = false
     /// How long usage history is kept; nil means a year.
@@ -162,6 +177,10 @@ public struct SavedPreferences: Codable, Equatable {
     public var askNewApps: Bool? = nil
     /// Apple-signed software connects without a rule when new apps are blocked or asked about.
     public var allowApple: Bool? = nil
+    /// Close an app's open connections when a rule, the profile, a budget or the kill switch starts to block it.
+    /// Being tried out: nil is off. `cutOpenConnectionsOnly` narrows it to some apps (rule keys) meanwhile.
+    public var cutOpenConnections: Bool? = nil
+    public var cutOpenConnectionsOnly: [String]? = nil
     /// Alert mode: apps without a rule connect (`defaultAllow` is true), and the filter lists them quietly for review.
     /// Older copies of Kilobat that don't know it simply allow new apps.
     public var alertNewApps: Bool? = nil

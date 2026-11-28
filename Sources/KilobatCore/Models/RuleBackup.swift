@@ -22,6 +22,7 @@ public struct RuleBackup: Codable, Equatable, Sendable {
     /// Apps that ask before reaching a destination their rules don't cover.
     public var askDestinations: [String]?
     public var allowApple: Bool?
+    public var fallbackProfile: String?
     public var profiles: [Profile]
     public var everyApp: EveryApp?
     public var schedules: [Schedule]?
@@ -34,7 +35,9 @@ public struct RuleBackup: Codable, Equatable, Sendable {
         public var symbol: String?
         public var apps: [AppRule]?
         public var destinations: [DestinationRule]?
-        public init(id: String, name: String? = nil, symbol: String? = nil, apps: [AppRule]? = nil, destinations: [DestinationRule]? = nil) {
+        public var options: ProfileOptions?
+        public init(id: String, name: String? = nil, symbol: String? = nil, apps: [AppRule]? = nil, destinations: [DestinationRule]? = nil, options: ProfileOptions? = nil) {
+            self.options = options
             self.id = id; self.name = name; self.symbol = symbol; self.apps = apps; self.destinations = destinations
         }
     }
@@ -118,7 +121,8 @@ public struct RuleBackup: Codable, Equatable, Sendable {
     public init(_ preferences: SavedPreferences, now: Date = Date()) {
         format = Self.formatName; version = Self.currentVersion; exported = now
         newApps = preferences.askNewApps == true ? "ask" : preferences.defaultAllow ? "allow" : "block"
-        alertNewApps = NewAppPolicy.mode(preferences) == .alert ? true : nil
+        fallbackProfile = preferences.fallbackProfile.map(Self.fileID)
+        alertNewApps = NewAppPolicy.legacyMode(preferences) == .alert ? true : nil
         askDestinations = (preferences.askDestinations ?? []).isEmpty ? nil : preferences.askDestinations?.sorted()
         allowApple = preferences.allowApple == true
         let definitions = preferences.profileDefinitions ?? []
@@ -132,7 +136,7 @@ public struct RuleBackup: Codable, Equatable, Sendable {
                                 networkProtocol: $0.transport, exact: $0.exact == true ? true : nil)
             }
             return Profile(id: Self.fileID(profile.rawValue), name: definition?.name, symbol: definition?.symbol,
-                           apps: apps.isEmpty ? nil : apps, destinations: destinations.isEmpty ? nil : destinations)
+                           apps: apps.isEmpty ? nil : apps, destinations: destinations.isEmpty ? nil : destinations, options: preferences.profileOptions?[profile.rawValue])
         }
         let exceptions = (preferences.domainExceptions ?? [:]).filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }.map { Exception(app: $0.key, domains: $0.value.sorted()) }
         let blocked = (preferences.blockedHosts ?? []).sorted(), allowed = (preferences.allowedSites ?? []).sorted()
@@ -241,7 +245,15 @@ public struct RuleBackup: Codable, Equatable, Sendable {
     }
 
     /// An app rule's key may also name a developer (`team:<Team ID>`).
-    public static func validAppRule(_ id: String) -> Bool { validApp(id) || DeveloperRule.team(id) != nil }
+    public static func validAppRule(_ id: String) -> Bool {
+        if id.hasPrefix("domain:") {
+            let host = String(id.dropFirst(7))
+            return !host.contains("/") && host.contains(".") && ConnectionRule.validDestination(host) == host
+        }
+        if id.hasPrefix("owner:") { return validApp(String(id.dropFirst(6))) && !id.dropFirst(6).contains(":") }
+        if id.hasPrefix("agent:") { return AgentIdentifier.commands.values.contains { $0.id == id.dropFirst(6) } }
+        return validApp(id) || DeveloperRule.team(id) != nil
+    }
     public static func validApp(_ id: String) -> Bool {
         guard !id.isEmpty, id.count <= 300, !id.contains(where: { $0.isNewline || $0 == "|" }) else { return false }
         // Executable names hold spaces: "process:Google Chrome Helper".
@@ -358,6 +370,10 @@ public struct RuleImportPlan: Equatable {
             }
             next.profileDefinitions = definitions.isEmpty ? nil : definitions
         }
+        if let raw = backup.fallbackProfile, let local = map[RuleBackup.storedID(raw)], next.fallbackProfile != local {
+            next.fallbackProfile = local
+            line(.changed, String(localized: "Default profile: \(next.title(of: local))"))
+        }
         let fileProfiles = Set(map.values)
         if mode == .replace {
             for definition in definitions where definition.custom && !fileProfiles.contains(definition.id) {
@@ -371,6 +387,10 @@ public struct RuleImportPlan: Equatable {
         for profile in backup.profiles {
             guard let id = map[RuleBackup.storedID(profile.id)] else { continue }
             let title = next.title(of: id)
+            if let options = profile.options, next.profileOptions?[id] != options {
+                next.profileOptions = (next.profileOptions ?? [:]).merging([id: options]) { $1 }
+                line(.changed, String(localized: "Profile settings: \(title)"))
+            }
             var rules = next.rules[id] ?? [:]
             let wanted = Dictionary((profile.apps ?? []).map { ($0.app, $0.allow) }, uniquingKeysWith: { _, last in last })
             for (app, allow) in wanted.sorted(by: { $0.key < $1.key }) {
@@ -499,7 +519,7 @@ public struct RuleImportPlan: Equatable {
 
         // How new apps are treated.
         if let raw = backup.newApps, let newApps = NewAppPolicy.Mode(rawValue: raw == "allow" && backup.alertNewApps == true ? "alert" : raw) {
-            if newApps != NewAppPolicy.mode(next) {
+            if newApps != NewAppPolicy.legacyMode(next) {
                 newApps.apply(to: &next)
                 line(.changed, newApps.title)
             }

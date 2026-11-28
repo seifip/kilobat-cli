@@ -8,10 +8,8 @@ public extension DiagnosticSnapshot {
     var networkKey: String {
         let wifi = wiredInterface == nil ? radio : nil
         guard networkIdentified else { return "unknown" }
-        var components = [wifi?.ssid ?? "SSID unavailable", physicalGateway ?? gateway ?? "no gateway", wifi?.interface ?? networkService ?? "unknown"]
-        if let wiredInterface { components += [wiredInterface, gatewayMAC ?? ""] }
-        let identity = components.joined(separator: "|")
-        return SHA256.hash(data: Data(identity.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        return ProfileNetworkPath.key(ssid: wifi?.ssid, gateway: physicalGateway ?? gateway ?? "no gateway",
+                                      interface: wifi?.interface ?? networkService ?? "unknown", wired: wiredInterface, mac: gatewayMAC)
     }
     var networkName: String { (wiredInterface == nil ? radio.ssid : nil) ?? networkService ?? String(localized: "Unknown network") }
     /// Wi-Fi without its name (macOS hides it without Location) looks the same as any network behind the same router address.

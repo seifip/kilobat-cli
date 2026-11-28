@@ -96,6 +96,9 @@ struct ProfileEditingTests {
         var p = sample()
         p.temporaryRules = ["x|y": TemporaryRule(allowed: true, expires: Date(timeIntervalSince1970: 2_000_000_000))]
         p.networkProfiles = ["wifi:a": "Work"]
+        p.fallbackProfile = "Work"
+        p.setVPNRequirement(.required, for: .work)
+        p.allowedRuleNetworks = ["agent:claude": ["wifi:a"]]
         p.networkBudgetModes = ["wifi:a": .alert]
         p.networkLimits = ["wifi:a": 3]
         p.trafficScope = "external"
@@ -142,6 +145,8 @@ struct ProfileEditingTests {
         p.blocklistSubscriptions = [BlocklistSubscription(name: "list", url: "https://lists.example/a", id: "sub-a")]
         p.connectionLog = false
         p.connectionLogBrowsers = true
+        p.cutOpenConnections = true
+        p.cutOpenConnectionsOnly = ["process:nc"]
         p.schema = 1
         return p
     }

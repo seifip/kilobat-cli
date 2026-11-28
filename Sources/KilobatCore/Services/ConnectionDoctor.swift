@@ -1050,6 +1050,8 @@ public enum ConnectionDoctor {
             return step(blocked, String(localized: "\(name) is an updater, and Kilobat pauses updaters while this network is metered. Allow it for a while, or turn off pausing updaters."))
         case .syncPaused(let name):
             return step(blocked, String(localized: "\(name) syncs files, and Kilobat pauses cloud sync while this network is metered. It catches up on its own on an unmetered network. Allow it for a while, or turn off pausing cloud sync."))
+        case .networkRestriction: return step(blocked, decision.reason.summary)
+        case .inheritedRule(_, let allowed): return step(allowed ? .ok : blocked, decision.reason.summary)
         case .appRule(let allowed): return allowed ? step(.ok, String(localized: "This app is allowed in the \(profile) profile.")) : step(blocked, String(localized: "This app is blocked in the \(profile) profile."))
         case .recentDecision(let allowed): return allowed ? step(.ok, String(localized: "You allowed this app when asked.")) : step(blocked, String(localized: "You blocked this app when asked."))
         case .appleSoftware: return step(.ok, String(localized: "Apple software is allowed in \(profile)."))

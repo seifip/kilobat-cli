@@ -106,7 +106,7 @@ public actor DiagnosticProbe {
     }
     public func scan() throws -> [NearbyNetwork] {
         guard let wifi = CWWiFiClient.shared().interface(), wifi.powerOn() else { throw DiagnosticError(String(localized: "Wi-Fi is unavailable or switched off.")) }
-        return try wifi.scanForNetworks(withSSID: nil).enumerated().map { index, network in Self.nearby(network, index: index) }.sorted { $0.rssi > $1.rssi }
+        return try wifi.scanWaitingIfBusy().enumerated().map { index, network in Self.nearby(network, index: index) }.sorted { $0.rssi > $1.rssi }
     }
     /// One scan result. With Location access CoreWLAN also hands over the beacon's raw elements, which say far more than
     /// its own properties: the generation, rates, roaming support, security suites and a width past 160 MHz.

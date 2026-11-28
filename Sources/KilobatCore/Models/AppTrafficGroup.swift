@@ -6,6 +6,11 @@ public struct AppTrafficGroup: Identifiable {
     public var members: [AppTraffic]
     public var summary: AppTraffic
 
+    public var ownerRule: String? {
+        guard id.hasPrefix("owner:"), let path = summary.bundlePath, let bundleID = ProfileRuleIdentity.bundleID(at: path) else { return nil }
+        return ProfileRuleIdentity.owner(bundleID)
+    }
+
     /// Names read from disk, by path: traffic asks for them every second. An app renamed in place keeps its old name
     /// here until Kilobat relaunches.
     private static let names = OSAllocatedUnfairLock<[String: String]>(initialState: [:])

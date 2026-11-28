@@ -36,7 +36,7 @@ public actor WiFiConnection {
         guard let interface = CWWiFiClient.shared().interface() else { throw WiFiError.unavailable }
         guard interface.powerOn() else { return WiFiChoices(powered: false, current: nil, networks: []) }
         let known = Set(interface.configuration()?.networkProfiles.compactMap { ($0 as? CWNetworkProfile)?.ssid } ?? [])
-        let found = try interface.scanForNetworks(withSSID: nil)
+        let found = try interface.scanWaitingIfBusy()
         var strongest: [String: CWNetwork] = [:]
         for network in found {
             guard let name = network.ssid, !name.isEmpty else { continue }
@@ -134,7 +134,7 @@ public actor WiFiConnection {
     /// printer's or camera's own network.
     public func join(name: String) throws {
         guard let interface = CWWiFiClient.shared().interface() else { throw WiFiError.unavailable }
-        let found = try interface.scanForNetworks(withSSID: nil).filter { $0.ssid == name }
+        let found = try interface.scanWaitingIfBusy().filter { $0.ssid == name }
         guard let network = found.max(by: { $0.rssiValue < $1.rssiValue }) else { throw WiFiError.rescan }
         var credential: String?
         if let ssid = network.ssidData {
@@ -146,7 +146,7 @@ public actor WiFiConnection {
     /// Joins `name` on its strongest access point with `password`, or the one macOS saved when nil: a saved device's Wi-Fi.
     public func join(name: String, password: String?) throws {
         guard let interface = CWWiFiClient.shared().interface() else { throw WiFiError.unavailable }
-        let found = try interface.scanForNetworks(withSSID: nil).filter { $0.ssid == name }
+        let found = try interface.scanWaitingIfBusy().filter { $0.ssid == name }
         guard let network = found.max(by: { $0.rssiValue < $1.rssiValue }) else { throw WiFiError.rescan }
         var credential = password
         if credential == nil, let ssid = network.ssidData {
@@ -186,6 +186,34 @@ public actor WiFiConnection {
         try interface.setPower(on)
     }
 }
+/// macOS turns a scan away with EBUSY while another one is running on the radio: its own Wi-Fi menu's, Location
+/// Services', another app's, or a join. That clears within a second or two, so it's a wait, not a failure.
+public struct WiFiScanBusy: LocalizedError, Equatable {
+    public init() {}
+    public static func matches(_ error: any Error) -> Bool {
+        if error is WiFiScanBusy { return true }
+        let error = error as NSError
+        return error.domain == NSPOSIXErrorDomain && error.code == Int(EBUSY)
+    }
+    public var errorDescription: String? {
+        String(localized: "macOS is busy with another Wi-Fi scan. Try again in a moment.", comment: "Wi-Fi scan refused because another scan is running")
+    }
+}
+
+extension CWInterface {
+    /// A scan that waits out another one already running (`WiFiScanBusy`), up to about three seconds, rather than
+    /// failing with "Resource busy". Throws `WiFiScanBusy` when the radio is still busy after that.
+    func scanWaitingIfBusy(ssid: Data? = nil, attempts: Int = 5) throws -> Set<CWNetwork> {
+        for attempt in 1...attempts {
+            do { return try scanForNetworks(withSSID: ssid) } catch where WiFiScanBusy.matches(error) {
+                if attempt == attempts { throw WiFiScanBusy() }
+                Thread.sleep(forTimeInterval: 0.7)
+            }
+        }
+        throw WiFiScanBusy()
+    }
+}
+
 /// Why joining a network failed, in words a person can act on. `needsPassword` tells the Wi-Fi menu to ask for one.
 public struct WiFiJoinError: LocalizedError {
     public let name: String

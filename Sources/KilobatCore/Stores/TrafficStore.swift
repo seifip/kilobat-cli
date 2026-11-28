@@ -1,10 +1,17 @@
 import AppKit
+import CoreWLAN
 import Darwin
 import Observation
 import os
 
 @MainActor @Observable
 public final class TrafficStore {
+    public internal(set) var installedRuleApps: [ProfileRuleCandidate] = []
+    public internal(set) var ruleSightings: [String: ProfileRuleCandidate] = [:]
+    // New arrivals may be gone before the next catalogue write, even before their second traffic sample.
+    @ObservationIgnored private var pendingSightings: [String: ProfileRuleCandidate] = [:]
+    @ObservationIgnored private(set) var confirmedRouteRevision = 0
+    @ObservationIgnored private var lastSightingWrite = Date.distantPast
     public var apps: [AppTraffic] = []
     public var download: Double = 0
     public var upload: Double = 0
@@ -37,6 +44,12 @@ public final class TrafficStore {
             // Names and the list of profiles follow the definitions; nothing may point at a profile that's gone.
             ProfileCatalog.update(preferences.profileDefinitions)
             preferences.settleProfiles()
+            if !applyingImport, preferences.fallbackProfile != oldValue.fallbackProfile,
+               let fallback = preferences.fallbackProfile.flatMap(preferences.knownProfile) {
+                preferences.autoProfileFrom = nil
+                preferences.profile = preferences.networkProfiles?[networkKey].flatMap(preferences.knownProfile) ?? fallback
+            }
+            if preferences.profile != oldValue.profile { preferences.killSwitchAllowedUntil = nil }
             // The budget always describes the current network; keeping its copy current means a relaunch,
             // which starts on no network, can't lose a plan set since the last switch.
             if !applyingImport, recordHistory, networkKey != "unknown", preferences.limitGB != oldValue.limitGB || preferences.budgetCycle != oldValue.budgetCycle {
@@ -129,6 +142,7 @@ public final class TrafficStore {
         case .unreadable: preferencesUnreadable = !ownsFiles
         }
         loaded.settleProfiles()
+        if startMonitoring, recordHistory, let fallback = loaded.fallbackProfile.flatMap(loaded.knownProfile) { loaded.profile = fallback }
         preferences = loaded
         ProfileCatalog.update(preferences.profileDefinitions)
         lastPreferencesData = try? Data(contentsOf: self.directory.appendingPathComponent("preferences.json"))
@@ -139,7 +153,11 @@ public final class TrafficStore {
         usage = Self.compact(savedUsage.filter { $0.allowanceOnly != true }, packs: preferences.dataPacks ?? [])
         allowanceHistory = savedUsage.filter { $0.allowanceOnly == true }
         sleeps = StoredJSON.read(self.directory.appendingPathComponent("sleeps.json"), quarantine: ownsFiles) ?? []
+        if recordHistory {
+            ruleSightings = StoredJSON.read(self.directory.appendingPathComponent("profile-rule-sightings.json"), quarantine: ownsFiles) ?? [:]
+        }
         if startMonitoring {
+            if recordHistory { Task { [weak self] in await self?.loadInstalledRuleApps() } }
             readCounters = InterfaceCounters.read
             wifiNames = InterfaceCounters.wifiInterfaces()
             // Counters can jump across sleep; start over rather than count what can't be told apart.
@@ -202,7 +220,7 @@ public final class TrafficStore {
     /// A profile remembered for the network wins over Travel.
     func meteredChanged(_ expensive: Bool) {
         defer { lastMetered = expensive }
-        guard recordHistory, expensive != lastMetered else { return }
+        guard recordHistory, preferences.fallbackProfile == nil, expensive != lastMetered else { return }
         var next = preferences
         if expensive {
             guard next.autoHotspot, tightensAutomatically(), next.profile != .travel, next.networkProfiles?[networkKey] == nil else { return }
@@ -287,22 +305,51 @@ public final class TrafficStore {
     public func uploadAnomalies(now: Date = Date()) -> [UploadAnomaly] { UploadAnomaly.detect(usage, pending: pendingAppsSent, now: now) }
     /// Everything a process has sent since it started, as nettop last counted it; for Send later's time left.
     public func sentSinceStart(pid: Int32) -> UInt64? { previous[pid]?.traffic.sent }
-    public var allowedCount: Int { apps.filter { isAllowed($0.id) }.count }
+    public var allowedCount: Int { apps.filter { isAllowed($0) }.count }
     public var filteredApps: [AppTraffic] {
         apps.filter {
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) &&
-            (filter != "Allowed" || isAllowed($0.id)) &&
-            (filter != "Blocked" || !isAllowed($0.id)) &&
+            (filter != "Allowed" || isAllowed($0)) &&
+            (filter != "Blocked" || !isAllowed($0)) &&
             (filter != "Active" || $0.rate > 0)
         }.sorted { $0.rate == $1.rate ? $0.total > $1.total : $0.rate > $1.rate }
     }
+
+    private func ruleForDisplayedApp(_ app: AppTraffic) -> Bool? {
+        let rules = preferences.rules[preferences.profile.rawValue] ?? [:]
+        let inherited = [app.owningRuleKey, app.stableRuleKey == app.id ? nil : app.stableRuleKey].compactMap { $0 }
+        let keys = inherited + ProcessRuleKey.keys(app.id)
+        if keys.contains(where: { key in
+            guard let networks = preferences.allowedRuleNetworks?[key] else { return false }
+            return !networkIdentified || !networks.contains(networkKey)
+        }) || TeamsRuleEnforcement.blockedApps().contains(app.id) { return false }
+        guard preferences.profile.keepsRules else { return true }
+        if inherited.contains(where: { rules[$0] == false }) { return false }
+        if let temporary = temporaryRule(app.id) { return temporary.allowed }
+        if let exact = ProcessRuleKey.keys(app.id).compactMap({ rules[$0] }).first { return exact }
+        if inherited.contains(where: { rules[$0] == true }) { return true }
+        return nil
+    }
+
+    public func isAllowed(_ app: AppTraffic) -> Bool { ruleForDisplayedApp(app) ?? isAllowed(app.id) }
+    public func asksAbout(_ app: AppTraffic) -> Bool { ruleForDisplayedApp(app) == nil && asksAbout(app.id) }
 
     public func isAllowed(_ id: String) -> Bool {
         if TeamsRuleEnforcement.blockedApps().contains(id) { return false }
         if preferences.profile == .unrestricted { return true }
         let profile = preferences.profile.rawValue, keys = ProcessRuleKey.keys(id)
         if let temporary = keys.lazy.compactMap({ self.preferences.temporaryRules?[profile + "|" + $0] }).first(where: { $0.expires > Date() }) { return temporary.allowed }
-        return keys.lazy.compactMap { self.preferences.rules[profile]?[$0] }.first ?? preferences.defaultAllow
+        // While new apps are asked about nothing is blocked without a rule; `defaultAllow` is what Ask replaced.
+        return keys.lazy.compactMap { self.preferences.rules[profile]?[$0] }.first ?? (preferences.newAppsMode(for: preferences.profile) != .block)
+    }
+    /// With new apps set to Ask: an app with no rule of its own, which the filter asks about when it next connects.
+    /// Apple's own software isn't asked about while "Allow Apple software" is on; it is told here by its identifier.
+    public func asksAbout(_ id: String) -> Bool {
+        guard preferences.profile != .unrestricted, preferences.newAppsMode(for: preferences.profile) == .ask, !TeamsRuleEnforcement.blockedApps().contains(id) else { return false }
+        if preferences.allowsApple(in: preferences.profile), id.hasPrefix("com.apple.") { return false }
+        let profile = preferences.profile.rawValue, keys = ProcessRuleKey.keys(id)
+        if keys.contains(where: { preferences.rules[profile]?[$0] != nil }) { return false }
+        return !keys.contains { preferences.temporaryRules?[profile + "|" + $0].map { $0.expires > Date() } == true }
     }
     public func setAllowed(_ id: String, _ allowed: Bool, in profile: NetworkProfile? = nil) {
         guard !allowed || !TeamsRuleEnforcement.blockedApps().contains(id) else { return }
@@ -384,7 +431,23 @@ public final class TrafficStore {
         hotspotNames = Array((hotspotNames.filter { $0 != ssid } + (osExpensive ? [ssid] : [])).suffix(50))
         if ownsFiles { persist(hotspotNames, as: "hotspot-names.json") }
     }
+    /// Confirm the actual Wi-Fi name using the app's Location permission. Read the
+    /// route again afterwards in case the Mac switched networks during the name read.
+    private func confirmRoute(_ snapshot: DiagnosticSnapshot) {
+        guard snapshot.networkIdentified, snapshot.wiredInterface == nil, let ssid = snapshot.radio.ssid,
+              let route = ProfileNetworkPath.route(), let signature = route.signature,
+              route.interface == snapshot.radio.interface, route.gateway == (snapshot.physicalGateway ?? snapshot.gateway),
+              networkSessions[snapshot.networkKey]?.routeSignature != signature,
+              CWWiFiClient.shared().interface(withName: route.interface)?.ssid() == ssid,
+              ProfileNetworkPath.route()?.signature == signature else { return }
+        if networkSessions[snapshot.networkKey] == nil { networkSessions[snapshot.networkKey] = NetworkSession(name: snapshot.networkName) }
+        networkSessions[snapshot.networkKey]?.routeSignature = signature
+        confirmedRouteRevision &+= 1
+        persist(networkSessions, as: "network-sessions.json")
+    }
+
     public func switchNetwork(_ snapshot: DiagnosticSnapshot) {
+        if preferences.fallbackProfile != nil || preferences.networkProfiles?.isEmpty == false || preferences.allowedRuleNetworks?.isEmpty == false { confirmRoute(snapshot) }
         noteHotspot(snapshot)
         guard networkKey != snapshot.networkKey else {
             networkName = snapshot.networkName; networkIdentified = snapshot.networkIdentified
@@ -414,13 +477,33 @@ public final class TrafficStore {
         budget.limitGB = networkIdentified ? budget.networkLimits?[networkKey] ?? 5 : 5
         budget.budgetCycle = networkIdentified ? budget.networkCycles?[networkKey] : nil
         preferences = budget
-        if networkIdentified, let profile = preferences.networkProfiles?[networkKey], let value = preferences.knownProfile(profile) { preferences.profile = value }
+        let selected = (networkIdentified ? preferences.networkProfiles?[networkKey] : nil) ?? preferences.fallbackProfile
+        if let selected, let profile = preferences.knownProfile(selected) { preferences.profile = profile }
         persist(networkSessions, as: "network-sessions.json")
         costChanged()
     }
     private var session: NetworkSession {
-        NetworkSession(name: networkName, received: received, sent: sent, identified: networkIdentified ? nil : false, local: local, unattributed: unattributed, budgetSession: budgetSession)
+        var result = NetworkSession(name: networkName, received: received, sent: sent, identified: networkIdentified ? nil : false, local: local, unattributed: unattributed, budgetSession: budgetSession)
+        result.routeSignature = networkSessions[networkKey]?.routeSignature
+        return result
     }
+    public func rememberProfile(_ profile: NetworkProfile?, for network: String) {
+        guard network != "unknown", (network == networkKey && networkIdentified) || networkSessions[network].map({ $0.identified != false }) == true else { return }
+        var next = preferences
+        var bindings = next.networkProfiles ?? [:]
+        bindings[network] = profile?.rawValue
+        next.networkProfiles = bindings.isEmpty ? nil : bindings
+        if network == networkKey, let target = profile ?? next.fallbackProfile.flatMap(next.knownProfile) { next.profile = target }
+        preferences = next
+    }
+
+    public func setAllowedNetworks(_ networks: Set<String>?, forRule key: String) {
+        guard RuleBackup.validAppRule(key) else { return }
+        var restrictions = preferences.allowedRuleNetworks ?? [:]
+        restrictions[key] = networks?.filter { !$0.isEmpty && $0 != "unknown" }.sorted()
+        preferences.allowedRuleNetworks = restrictions.isEmpty ? nil : restrictions
+    }
+
     public func rememberNetwork() {
         guard networkIdentified else { return }
         if preferences.networkProfiles == nil { preferences.networkProfiles = [:] }
@@ -541,15 +624,6 @@ public final class TrafficStore {
             lastSample = snapshot.timestamp
             if hadBaseline { ready = true }
         }
-        guard let lastSample else {
-            if let counters { _ = interfaces.advance(counters, elapsed: 1, include: physical) }
-            return
-        }
-        let elapsed = max(0.1, snapshot.timestamp.timeIntervalSince(lastSample))
-        var index = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0) })
-        for key in index.keys { index[key]?.downloadRate = 0; index[key]?.uploadRate = 0; index[key]?.processIDs = []; index[key]?.rates = [:] }
-        var all = ByteCount(), local = ByteCount(), physicalLocal = ByteCount(), tunnel = ByteCount(), internet = ByteCount()
-        var owners: [String: Set<String>] = [:]
         let currentPIDs = Set(snapshot.processes.map(\.pid))
         let currentNames = Dictionary(snapshot.processes.map { ($0.pid, $0.process) }) { first, _ in first }
         // A pid with another name or start time is another process; one that has exited keeps its identity for its last rows.
@@ -559,6 +633,30 @@ public final class TrafficStore {
         identities = kept
         executables = executables.filter { kept[$0.key] != nil }
         owningApps = owningApps.filter { kept[$0.key] != nil }
+        if recordHistory {
+            for process in snapshot.processes where identities[process.pid] == nil {
+                let (id, name, path) = identity(process)
+                var app = AppTraffic(id: id, name: name, bundlePath: path)
+                app.executablePath = executables[process.pid]
+                app.ownerPath = ownerPath(process.pid)
+                owningApps[process.pid] = app.ownerPath ?? ""
+                let key = app.stableRuleKey
+                pendingSightings[key] = ProfileRuleCandidate(id: key, name: name, detail: key, lastSeen: snapshot.timestamp)
+                if let owner = app.owningRuleKey {
+                    let title = app.ownerPath.map(AppTrafficGroup.displayName) ?? name
+                    pendingSightings[owner] = ProfileRuleCandidate(id: owner, name: title, detail: owner, lastSeen: snapshot.timestamp)
+                }
+            }
+        }
+        guard let lastSample else {
+            if let counters { _ = interfaces.advance(counters, elapsed: 1, include: physical) }
+            return
+        }
+        let elapsed = max(0.1, snapshot.timestamp.timeIntervalSince(lastSample))
+        var index = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0) })
+        for key in index.keys { index[key]?.downloadRate = 0; index[key]?.uploadRate = 0; index[key]?.processIDs = []; index[key]?.rates = [:] }
+        var all = ByteCount(), local = ByteCount(), physicalLocal = ByteCount(), tunnel = ByteCount(), internet = ByteCount()
+        var owners: [String: Set<String>] = [:]
         for process in snapshot.processes {
             // First sighting establishes a baseline, never imports lifetime data.
             guard let flow = TrafficAttribution.flow(process, started: starts[process.pid] ?? nil, previous: previous[process.pid],
@@ -669,6 +767,33 @@ public final class TrafficStore {
     public var unattributedBytes: UInt64 { unattributed + pendingUnattributed }
     /// Internet bytes on this network not saved to history yet.
     var pendingBytes: UInt64 { pendingReceived + pendingSent }
+    /// Retain identities only. Traffic totals and destination history keep their own retention settings.
+    func rememberSightings(events: [FilterEvent], connections: [ConnectionLogEntry], now: Date = Date(), force: Bool = false) {
+        guard recordHistory, force || now.timeIntervalSince(lastSightingWrite) >= 15 || now < lastSightingWrite else { return }
+        lastSightingWrite = now
+        let cutoff = now.addingTimeInterval(-Double(preferences.historyDays ?? 365) * 86_400)
+        var found = ruleSightings.filter { ($0.value.lastSeen ?? .distantPast) >= cutoff }
+        func record(_ key: String, _ name: String, _ date: Date) {
+            guard date >= cutoff, RuleBackup.validAppRule(key), date.timeIntervalSince(found[key]?.lastSeen ?? .distantPast) >= 60 else { return }
+            found[key] = ProfileRuleCandidate(id: key, name: name, detail: key, lastSeen: date)
+        }
+        for candidate in pendingSightings.values {
+            if let date = candidate.lastSeen { record(candidate.id, candidate.name, date) }
+        }
+        pendingSightings.removeAll(keepingCapacity: true)
+        for app in apps where !app.processIDs.isEmpty {
+            record(app.stableRuleKey, app.name, now)
+            if let path = app.ownerPath ?? app.bundlePath.flatMap(ProcessOwnership.outerApplication), let owner = ProfileRuleIdentity.bundleID(at: path) {
+                record(ProfileRuleIdentity.owner(owner), AppTrafficGroup.displayName(path), now)
+            }
+        }
+        for event in events { record(event.app, found[event.app]?.name ?? RuleImportPlan.plainName(event.app), event.date) }
+        for entry in connections { record(entry.app, found[entry.app]?.name ?? entry.process, entry.last) }
+        guard found != ruleSightings else { return }
+        ruleSightings = found
+        persist(found, as: "profile-rule-sightings.json")
+    }
+
     public func flush() { flush(at: Date()) }
 
     func flush(at date: Date) {
@@ -725,7 +850,12 @@ public final class TrafficStore {
             preferencesSaveError = String(localized: "Could not save local data: \(error.localizedDescription)")
         }
     }
-    public func shutdown() { flush(); Self.writer.sync {}; monitor.stop() }
+    public func shutdown() {
+        rememberSightings(events: [], connections: [], force: true)
+        flush()
+        Self.writer.sync {}
+        monitor.stop()
+    }
     /// Detail expires on the selected schedule. Only per-network byte totals needed by an active
     /// allowance survive that cutoff, and they share the usage file's atomic rewrite.
     @discardableResult func retainUsage(at date: Date) -> Bool {
