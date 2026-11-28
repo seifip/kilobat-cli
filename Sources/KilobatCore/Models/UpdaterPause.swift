@@ -82,7 +82,7 @@ public enum UpdaterPause {
         public var limits: String
     }
 
-    public static let limits = String(localized: "The filter stops new connections, so a download already running when the network became metered can finish. Apps that download updates inside their own process can't be paused without blocking the app; bytes macOS services move for several apps at once can't be split.")
+    public static let limits = String(localized: "The filter closes an updater’s open connections and refuses new ones when the network becomes metered. Apps that download updates inside their own process can't be paused without blocking the app; bytes macOS services move for several apps at once can't be split.")
 
     public static func report(_ preferences: SavedPreferences, metered: Bool, filterActive: Bool?, apps: [AppTraffic]?, delegations: [DelegatedFlows],
                               events: [FilterEvent], inProcess: [InProcessApp], now: Date = Date()) -> Report {

@@ -177,8 +177,9 @@ public struct SavedPreferences: Codable, Equatable {
     public var askNewApps: Bool? = nil
     /// Apple-signed software connects without a rule when new apps are blocked or asked about.
     public var allowApple: Bool? = nil
-    /// Close an app's open connections when a rule, the profile, a budget or the kill switch starts to block it.
-    /// Being tried out: nil is off. `cutOpenConnectionsOnly` narrows it to some apps (rule keys) meanwhile.
+    /// Close an app's open connections when a rule, the profile, a budget or the kill switch starts to block it,
+    /// instead of leaving them until the app reconnects. Nil is on; false turns it off (the command line's
+    /// `settings cut-open-connections`). `cutOpenConnectionsOnly` narrows it to some apps (rule keys), for testing.
     public var cutOpenConnections: Bool? = nil
     public var cutOpenConnectionsOnly: [String]? = nil
     /// Alert mode: apps without a rule connect (`defaultAllow` is true), and the filter lists them quietly for review.

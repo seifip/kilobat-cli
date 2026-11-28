@@ -229,7 +229,7 @@ struct KillSwitchStateTests {
         #expect(KillSwitchState.line(KillSwitchState.json(nil, preferences: nil)).hasPrefix("off"))
         let paused = KillSwitchState.evaluate(preferences(until: now.addingTimeInterval(300)), pro: true, filterActive: true, exit: off, armed: true, now: now)
         #expect(KillSwitchState.line(KillSwitchState.json(paused, preferences: nil)).hasPrefix("paused until"))
-        #expect(KillSwitchState.limits.contains("new connections") && KillSwitchState.limits.contains("open Kilobat"))
+        #expect(KillSwitchState.limits.contains("Open connections are closed") && KillSwitchState.limits.contains("open Kilobat"))
     }
 
     @Test @MainActor func settingsRoundTripThroughPreferences() throws {

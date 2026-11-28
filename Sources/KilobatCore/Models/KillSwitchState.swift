@@ -187,5 +187,5 @@ public struct KillSwitchState: Codable, Sendable, Equatable {
     }
 
     /// The limits, worded the same in Settings, the CLI and the docs.
-    public static let limits = String(localized: "Only new connections are blocked; ones already open keep going, though most die with the tunnel they used. If Kilobat quits, the filter keeps the last state it got and still blocks when the VPN’s tunnel goes away: open Kilobat to allow traffic or turn this off.")
+    public static let limits = String(localized: "Open connections are closed and new ones blocked; one opened before Kilobat’s filter last started can’t be closed, though most die with the tunnel they used. If Kilobat quits, the filter keeps the last state it got and still blocks when the VPN’s tunnel goes away: open Kilobat to allow traffic or turn this off.")
 }

@@ -13,18 +13,30 @@ struct OpenFlowTests {
         var preferences = SavedPreferences()
         preferences.profile = .work
         NewAppPolicy.Mode.allow.apply(to: &preferences)
-        preferences.cutOpenConnections = true
         change(&preferences)
         return FilterPolicy(FilterController.policy(preferences, budgetReached: budgetReached, killSwitch: killSwitch))
     }
 
-    @Test func offByDefaultAndNarrowedToNamedApps() {
+    @Test func onUnlessTurnedOffAndNarrowedToNamedApps() {
         var preferences = SavedPreferences(); preferences.profile = .work
+        #expect(FilterPolicy(FilterController.policy(preferences, budgetReached: false)).watches(app: "com.example.editor", process: "editor"))
+        preferences.cutOpenConnections = false
         #expect(!FilterPolicy(FilterController.policy(preferences, budgetReached: false)).watches(app: "com.example.editor", process: "editor"))
         #expect(policy().watches(app: "com.example.editor", process: "editor"))
         let narrowed = policy { $0.cutOpenConnectionsOnly = ["process:nc"] }
         #expect(narrowed.watches(app: "com.apple.nc", process: "nc"))
         #expect(!narrowed.watches(app: "com.example.editor", process: "editor"))
+    }
+
+    @Test func aHoldByCallModeRefusesNewConnectionsButLeavesOpenOnesAlone() {
+        let now = Date()
+        let key = NetworkProfile.work.rawValue + "|com.example.sync"
+        let held = policy { $0.temporaryRules = [key: TemporaryRule(allowed: false, expires: now.addingTimeInterval(600), ownership: UUID())] }
+        #expect(held.decide(flow("com.example.sync"), now: now).verdict == .block)
+        #expect(held.closes(flow("com.example.sync"), now: now) == nil)
+        // A timed block the person set themselves closes them.
+        let timed = policy { $0.temporaryRules = [key: TemporaryRule(allowed: false, expires: now.addingTimeInterval(600))] }
+        if case .temporaryRule = timed.closes(flow("com.example.sync"), now: now) {} else { Issue.record("a timed block should close open connections") }
     }
 
     @Test func aNewBlockRuleClosesTheAppsOpenConnection() {

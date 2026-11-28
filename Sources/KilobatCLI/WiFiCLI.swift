@@ -658,9 +658,9 @@ import KilobatCore
                 read: { UpdaterPause.enabled($0.preferences) ? "on" : "off" }, write: { store, value in store.preferences.pauseUpdaters = try toggle(value) ? nil : false }),
         Setting(key: "pause-cloud-sync", values: "on|off", detail: "Block Dropbox, Google Drive, OneDrive and other cloud storage clients while the network is metered; they catch up on an unmetered network",
                 read: { CloudSyncPause.enabled($0.preferences) ? "on" : "off" }, write: { store, value in store.preferences.pauseCloudSync = try toggle(value) ? nil : false }),
-        Setting(key: "cut-open-connections", values: "on|off|only:<app>[,<app>]", detail: "Being tested: close an app's open connections the moment a rule, the profile, a budget or the kill switch blocks it, instead of when it reconnects; only: limits it to some apps (rule keys such as process:nc)",
+        Setting(key: "cut-open-connections", values: "on|off|only:<app>[,<app>]", detail: "Close an app's open connections the moment a rule, the profile, a budget or the kill switch blocks it, instead of when it reconnects (on by default); only: limits it to some apps (rule keys such as process:nc), for testing",
                 read: { store in
-                    guard store.preferences.cutOpenConnections == true else { return "off" }
+                    guard store.preferences.cutOpenConnections != false else { return "off" }
                     let only = store.preferences.cutOpenConnectionsOnly ?? []
                     return only.isEmpty ? "on" : "only:" + only.joined(separator: ",")
                 },
@@ -668,9 +668,9 @@ import KilobatCore
                     if value.lowercased().hasPrefix("only:") {
                         let apps = value.dropFirst(5).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                         guard !apps.isEmpty else { throw CLIError("Name at least one app after only:, such as only:process:nc.") }
-                        store.preferences.cutOpenConnections = true; store.preferences.cutOpenConnectionsOnly = apps.sorted()
+                        store.preferences.cutOpenConnections = nil; store.preferences.cutOpenConnectionsOnly = apps.sorted()
                     } else {
-                        store.preferences.cutOpenConnections = try toggle(value) ? true : nil; store.preferences.cutOpenConnectionsOnly = nil
+                        store.preferences.cutOpenConnections = try toggle(value) ? nil : false; store.preferences.cutOpenConnectionsOnly = nil
                     }
                 }),
         Setting(key: "kill-switch", values: "on|off", detail: "Pro: block new connections while the VPN is down; arms once the VPN has carried all traffic since boot (see kilobat vpn)",

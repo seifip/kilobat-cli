@@ -137,7 +137,8 @@ public struct FilterPolicy: Sendable {
         rules = configuration["rules"] as? [String: Bool] ?? [:]
         for (key, value) in configuration["temporary"] as? [String: [String: Any]] ?? [:] {
             if let allowed = value["allowed"] as? Bool, let expires = value["expires"] as? Double {
-                temporary[key] = TemporaryRule(allowed: allowed, expires: Date(timeIntervalSince1970: expires), pid: (value["pid"] as? NSNumber)?.int32Value)
+                temporary[key] = TemporaryRule(allowed: allowed, expires: Date(timeIntervalSince1970: expires),
+                                               ownership: value["hold"] as? Bool == true ? Self.hold : nil, pid: (value["pid"] as? NSNumber)?.int32Value)
             }
         }
         if let encoded = configuration["connectionRules"] as? String, let data = Data(base64Encoded: encoded) {
@@ -280,6 +281,9 @@ public struct FilterPolicy: Sendable {
         }
     }
 
+    /// Stands for "some hold owns this timed rule" on the filter's side, which is never told which one.
+    private static let hold = UUID()
+
     /// Whether a connection of this app that is let through stays with the filter, so it can be closed later.
     public func watches(app: String, process: String) -> Bool {
         enabled && cutsOpenConnections && (cutOnly.isEmpty || cutOnly.contains(app) || cutOnly.contains("process:" + process))
@@ -307,6 +311,9 @@ public struct FilterPolicy: Sendable {
         let decision = decide(flow, now: now, appleSigned: appleSigned, recentDecision: recentDecision, tunnelUp: tunnelUp, team: team)
         guard decision.verdict == .block else { return nil }
         switch decision.reason {
+        // Call mode, a stream and Send later hold an app back by suspending it and refusing its new connections: what it
+        // has open is left alone, so it carries on where it stopped.
+        case .temporaryRule(let rule) where rule.ownership != nil: return nil
         case .appRule, .temporaryRule, .teamRule, .newAppDefault, .recentDecision, .connectionRule, .blocklist, .subscribedList,
              .budget, .quota, .updaterPaused, .syncPaused, .killSwitch, .networkRestriction, .inheritedRule: return decision.reason
         default: return nil

@@ -451,12 +451,14 @@ public final class FilterController: NSObject, @preconcurrency OSSystemExtension
          "temporary": (preferences.temporaryRules ?? [:]).filter { $0.key.hasPrefix(preferences.profile.rawValue + "|") }.reduce(into: [String: [String: Any]]()) { output, item in
              var rule: [String: Any] = ["allowed": item.value.allowed, "expires": item.value.expires.timeIntervalSince1970]
              if let pid = item.value.pid { rule["pid"] = NSNumber(value: pid) }
+             // A hold by call mode, a stream or Send later, which pauses an app without closing what it has open.
+             if item.value.ownership != nil { rule["hold"] = true }
              output[String(item.key.dropFirst(preferences.profile.rawValue.count + 1))] = rule
          },
          "blockedDomains": (preferences.blockedDomains ?? []) + (preferences.blockedHosts ?? []), "domainExceptions": preferences.domainExceptions ?? [:],
          "askNewApps": NewAppPolicy.mode(preferences) == .ask, "allowApple": preferences.allowsApple(in: preferences.profile),
          "alertNewApps": NewAppPolicy.mode(preferences) == .alert,
-         "cutOpenConnections": preferences.cutOpenConnections == true,
+         "cutOpenConnections": preferences.cutOpenConnections != false,
          "cutOpenConnectionsOnly": (preferences.cutOpenConnectionsOnly ?? []).sorted(),
          "askDestinations": (preferences.askDestinations ?? []).sorted(),
          "killSwitch": killSwitch.configuration, "protection": protection.configuration]
