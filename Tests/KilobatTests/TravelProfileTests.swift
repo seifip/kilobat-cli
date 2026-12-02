@@ -143,6 +143,101 @@ import Testing
         #expect(ProfileNetworkPath.identify(state) == nil)
     }
 
+    /// An iPhone over USB as macOS describes it: the service is stored as "iPhone", and shown as "iPhone USB".
+    private static let tetherID = "391C91FF-CB05-43BF-88B3-9BD19C304E13"
+    private static func tether(router: String = "2A:D5:B1:73:FB:64") -> [String: [String: Any]] {
+        ["State:/Network/Global/IPv4": ["PrimaryInterface": "en5"],
+         "State:/Network/Service/" + tetherID + "/IPv4": ["InterfaceName": "en5", "Router": "172.20.10.1", "ARPResolvedHardwareAddress": router],
+         "Setup:/Network/Service/" + tetherID: ["UserDefinedName": "iPhone"],
+         "Setup:/Network/Service/" + tetherID + "/Interface": ["Hardware": "Ethernet", "UserDefinedName": "iPhone USB"]]
+    }
+    private static func tetherCheck(mac: String = "2a:d5:b1:73:fb:64", gateway: String = "172.20.10.1") -> DiagnosticSnapshot {
+        DiagnosticSnapshot(date: Date(), radio: RadioSample(ssid: nil, interface: "en0", rssi: nil, noise: nil, transmitMbps: nil, channel: nil, band: nil),
+                           gateway: gateway, router: nil, internet: PingResult(host: "test", samples: [], lossPercent: 0), dnsMilliseconds: nil, dnsServers: [],
+                           networkService: "iPhone USB", wiredInterface: "en5", physicalGateway: gateway, gatewayMAC: mac)
+    }
+
+    @Test func aWiredLinkIsKnownByWhatTheAppConfirmedNotByItsServiceName() throws {
+        let saved = Self.tetherCheck().networkKey
+        #expect(saved == ProfileNetworkPath.key(ssid: nil, gateway: "172.20.10.1", interface: "iPhone USB", wired: "en5", mac: "2a:d5:b1:73:fb:64"))
+        let route = try #require(ProfileNetworkPath.route(Self.tether()))
+        let signature = try #require(route.signature)
+        // The stored name gives another key, which is how the filter came to apply the fallback under a shown profile.
+        #expect(route.key != saved && route.resolved(using: [:]) != saved)
+        #expect(route.resolved(using: [signature: saved]) == saved)
+        // Another phone, port or router address is another link.
+        #expect(ProfileNetworkPath.route(Self.tether(router: "2a:d5:b1:73:fb:65"))?.resolved(using: [signature: saved]) != saved)
+        var moved = Self.tether()
+        moved["State:/Network/Service/" + Self.tetherID + "/IPv4"]?["Router"] = "172.20.10.9"
+        #expect(ProfileNetworkPath.route(moved)?.resolved(using: [signature: saved]) != saved)
+    }
+
+    @Test func aWiredKeyReadsTheRouterAddressAsArpPrintsIt() throws {
+        var state = Self.tether(router: "00:1A:2B:03:04:05")
+        state["Setup:/Network/Service/" + Self.tetherID] = ["UserDefinedName": "USB 10/100/1000 LAN"]
+        let app = ProfileNetworkPath.key(ssid: nil, gateway: "172.20.10.1", interface: "USB 10/100/1000 LAN", wired: "en5", mac: "0:1a:2b:3:4:5")
+        #expect(ProfileNetworkPath.identify(state) == app)
+        #expect(ProfileNetworkPath.normalized("0:1a:2B:3:4:5") == "00:1a:2b:03:04:05" && ProfileNetworkPath.normalized("0:1a:2b") == nil)
+        state["State:/Network/Service/" + Self.tetherID + "/IPv4"]?["ARPResolvedHardwareAddress"] = nil
+        #expect(ProfileNetworkPath.route(state) == nil)
+    }
+
+    @Test func theShownProfileAppliesOnAnIPhoneUSBTether() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = TrafficStore(directory: folder, startMonitoring: false)
+        let china = try store.preferences.addProfile(named: "China")
+        store.preferences.setNewAppsMode(.allow, for: china)
+        store.preferences.rules[china.rawValue] = ["domain:claude.ai": false]
+        store.preferences.fallbackProfile = china.rawValue
+        var live = Self.tether()
+        store.liveRoute = { ProfileNetworkPath.route(live) }
+        let check = Self.tetherCheck()
+        store.switchNetwork(check)
+        #expect(store.preferences.profile == china)
+        store.preferences.profile = .unrestricted
+        let route = try #require(ProfileNetworkPath.route(live)), signature = try #require(route.signature)
+        #expect(store.networkSessions[check.networkKey]?.routeSignature == signature)
+
+        let controller = FilterController()
+        controller.observe(store)
+        let configuration = controller.policy(store.preferences, budgetReached: false)
+        let confirmed = try #require(configuration["confirmedRoutes"] as? [String: String])
+        #expect(confirmed == [signature: check.networkKey] && configuration["activeNetwork"] as? String == check.networkKey)
+        let cache = FilterPolicyCache()
+        let claude = FilterPolicy.Flow(app: "com.example.Browser", process: "browser", host: "claude.ai")
+        let tethered = cache.onNetwork(route.resolved(using: confirmed), configuration: configuration)
+        #expect(tethered.profile == "Unrestricted" && tethered.decide(claude).verdict == .allow)
+        // Before 1.55 the filter read the service's stored name, found another network and applied the fallback.
+        let misread = cache.onNetwork(route.key, configuration: configuration)
+        #expect(misread.profile == china.rawValue && misread.decide(claude).verdict == .block)
+        // Hotel Wi-Fi, or no route at all: the fallback, whatever the menu last showed.
+        for elsewhere: String? in [nil, "hotel"] {
+            #expect(cache.onNetwork(elsewhere, configuration: configuration).profile == china.rawValue)
+        }
+        // A check that describes another link than the live one confirms nothing.
+        live = Self.tether(router: "2a:d5:b1:73:fb:65")
+        let other = Self.tetherCheck(mac: "aa:bb:cc:dd:ee:ff")
+        store.switchNetwork(other)
+        #expect(store.networkSessions[other.networkKey]?.routeSignature == nil)
+    }
+
+    @Test func aRenamedServiceHandsItsSignatureToTheNewKey() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = TrafficStore(directory: folder, startMonitoring: false)
+        store.preferences.fallbackProfile = NetworkProfile.work.rawValue
+        store.liveRoute = { ProfileNetworkPath.route(Self.tether()) }
+        let first = Self.tetherCheck()
+        store.switchNetwork(first)
+        var renamed = first
+        renamed = DiagnosticSnapshot(date: Date(), radio: first.radio, gateway: first.gateway, router: nil, internet: first.internet, dnsMilliseconds: nil, dnsServers: [],
+                                     networkService: "Sam’s iPhone", wiredInterface: "en5", physicalGateway: first.physicalGateway, gatewayMAC: first.gatewayMAC)
+        store.switchNetwork(renamed)
+        #expect(renamed.networkKey != first.networkKey)
+        #expect(store.networkSessions[first.networkKey]?.routeSignature == nil && store.networkSessions[renamed.networkKey]?.routeSignature != nil)
+    }
+
     @Test func fullBackupAndSharedFileHaveDifferentScopes() throws {
         var p = SavedPreferences()
         p.setNewAppsMode(.block, for: .work)

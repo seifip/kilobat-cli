@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CoreWLAN
 import Observation
 
 public enum NetworkTools {
@@ -16,11 +17,19 @@ public enum NetworkTools {
     public static func forgetWiFi(_ name: String, interface: String) async throws {
         guard let command = forgetCommand(name, interface: interface) else { throw DiagnosticError(String(localized: "Kilobat couldn’t find the Wi-Fi interface.")) }
         _ = try await administrator(command, prompt: String(localized: "Kilobat wants to forget the Wi-Fi network “\(name)”."))
+        // networksetup can return zero without removing anything. Let CoreWLAN's saved list catch up,
+        // then require a successful read with the network absent.
+        for attempt in 0..<5 {
+            let configuration = CWWiFiClient.shared().interface(withName: interface)?.configuration()
+            if let configuration, !configuration.networkProfiles.contains(where: { ($0 as? CWNetworkProfile)?.ssid == name }) { return }
+            if attempt < 4 { try await Task.sleep(for: .milliseconds(250)) }
+        }
+        throw DiagnosticError(String(localized: "macOS couldn’t confirm that this network was forgotten."))
     }
     /// The shell command, with the name single-quoted; nil for an interface that isn't a plain BSD name such as en0.
     static func forgetCommand(_ name: String, interface: String) -> String? {
-        guard !name.isEmpty, interface.range(of: #"^[a-z]+[0-9]+$"#, options: .regularExpression) != nil else { return nil }
-        return "/usr/sbin/networksetup -removepreferredwirelessnetwork \(interface) '" + name.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        guard !name.isEmpty, interface.wholeMatch(of: /[a-z]+[0-9]+/) != nil else { return nil }
+        return "/usr/sbin/networksetup -removepreferredwirelessnetwork \(interface) " + DNSService.shellQuote(name)
     }
 }
 

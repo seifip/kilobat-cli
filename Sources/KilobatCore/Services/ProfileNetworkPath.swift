@@ -16,10 +16,34 @@ public enum ProfileNetworkPath {
         let signature: String?
         let interface: String
         let gateway: String
+        /// On a wired link, the router's hardware address as `normalized` writes it; nil on Wi-Fi.
+        var wiredRouter: String? = nil
 
+        /// The app's key for this route. A wired link's own key is built from its service's name, which the filter
+        /// can read differently from the app, so what the app confirmed for this exact link comes first.
         func resolved(using confirmed: [String: String]) -> String? {
-            key ?? signature.flatMap { confirmed[$0] }
+            if wiredRouter != nil, let signature, let known = confirmed[signature] { return known }
+            return key ?? signature.flatMap { confirmed[$0] }
         }
+
+        /// Whether this live route is the network a check described: the same interface, router address and, on a
+        /// wired link, router hardware. Only then may the app tie the route's signature to that check's network key.
+        func describes(wired: String?, radio: String?, gateway: String?, gatewayMAC: String?) -> Bool {
+            guard self.gateway == gateway else { return false }
+            if let wired { return interface == wired && wiredRouter != nil && wiredRouter == gatewayMAC.flatMap(ProfileNetworkPath.normalized) }
+            return wiredRouter == nil && interface == radio
+        }
+    }
+
+    /// `0:1a:2b:3:4:5` or `00:1A:2B:03:04:05` as `00:1a:2b:03:04:05`; nil when it isn't six bytes.
+    static func normalized(_ mac: String) -> String? {
+        let parts = mac.lowercased().split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 6, parts.allSatisfy({ (1...2).contains($0.count) && UInt8($0, radix: 16) != nil }) else { return nil }
+        return parts.map { $0.count == 1 ? "0" + $0 : String($0) }.joined(separator: ":")
+    }
+    /// A normalized address as `arp` prints it, without leading zeros: the form the app's network key holds.
+    static func arpForm(_ mac: String) -> String {
+        mac.split(separator: ":").map { UInt8($0, radix: 16).map { String($0, radix: 16) } ?? String($0) }.joined(separator: ":")
     }
 
     public static func current(confirmed: [String: String] = [:]) -> String? { route()?.resolved(using: confirmed) }
@@ -56,8 +80,15 @@ public enum ProfileNetworkPath {
             } else { signature = nil }
             return Route(key: ssid.map { key(ssid: $0, gateway: gateway, interface: interface) }, signature: signature, interface: interface, gateway: gateway)
         }
-        guard let serviceName = state[setup]?["UserDefinedName"] as? String,
-              let mac = service["ARPResolvedHardwareAddress"] as? String, !mac.isEmpty else { return nil }
-        return Route(key: key(ssid: nil, gateway: gateway, interface: serviceName, wired: interface, mac: mac.lowercased()), signature: nil, interface: interface, gateway: gateway)
+        // A wired link: Ethernet, a dock, an iPhone over USB. The app's key holds the service name `networksetup`
+        // prints and the router address `arp` prints. The name stored here can differ (an iPhone's service is stored
+        // as "iPhone" and shown as "iPhone USB", and either may be translated), so the link also gets a signature
+        // with no name in it, which the app confirms as it does for Wi-Fi whose name is hidden.
+        guard let mac = (service["ARPResolvedHardwareAddress"] as? String).flatMap(normalized) else { return nil }
+        let named = (state[setup]?["UserDefinedName"] as? String).map {
+            key(ssid: nil, gateway: gateway, interface: $0, wired: interface, mac: arpForm(mac))
+        }
+        return Route(key: named, signature: key(ssid: "Wired", gateway: gateway, interface: interface, wired: "Ethernet", mac: mac),
+                     interface: interface, gateway: gateway, wiredRouter: mac)
     }
 }

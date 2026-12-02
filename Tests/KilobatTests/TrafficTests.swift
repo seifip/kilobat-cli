@@ -63,9 +63,13 @@ struct TrafficTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let ui = TrafficStore(directory: directory, startMonitoring: false)
+        // A new install starts in Unrestricted, where nothing is blocked and no rule is in force.
+        #expect(ui.preferences.profile == .unrestricted && ui.isAllowed("com.example.Other"))
+        ui.preferences.profile = .travel
+        #expect(!ui.isAllowed("com.example.Other"))
         ui.setAllowed("com.example.App", true)
         let cli = TrafficStore(directory: directory, startMonitoring: false)
-        #expect(cli.isAllowed("com.example.App"))
+        #expect(cli.preferences.profile == .travel && cli.isAllowed("com.example.App"))
         cli.preferences.profile = .work
         #expect(!cli.isAllowed("com.example.App"))
         ui.reloadPreferences()

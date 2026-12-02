@@ -5,7 +5,7 @@ import Foundation
 /// row and page anchor in the app's sources against these.
 public enum SettingsAnchors {
     /// The pages, in sidebar order; the app's `SettingsPage` cases carry the same names.
-    public static let pages = ["general", "notifications", "filter", "protection", "data", "calls", "checks", "privacy", "pro"]
+    public static let pages = ["general", "filter", "protection", "notifications", "data", "calls", "checks", "privacy", "pro"]
     /// Older anchors, from before Settings had pages, and the row or group each now means.
     public static let aliases = ["network": "filtergroup", "quotas": "limits"]
     /// Group anchors that aren't search rows of their own, and their page.

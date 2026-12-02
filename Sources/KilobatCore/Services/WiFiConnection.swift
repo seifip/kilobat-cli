@@ -9,7 +9,7 @@ public struct WiFiChoice: Identifiable, Sendable {
     public let secured: Bool
     public let enterprise: Bool
     public let weakSecurity: Bool
-    public let known: Bool
+    public var known: Bool
     var accessPoint: String?
     public init(id: String, name: String, signal: Int, band: String, secured: Bool, enterprise: Bool, weakSecurity: Bool, known: Bool, bssid: String? = nil) {
         accessPoint = WiFiJoinAttempt.accessPoint(bssid)
@@ -75,9 +75,12 @@ public actor WiFiConnection {
         let security = Self.securityModes(selected)
         let candidates: [CWNetwork]
         do {
-            candidates = try interface.scanForNetworks(withSSID: ssid)
+            candidates = try interface.scanWaitingIfBusy(ssid: ssid)
                 .filter { $0.ssid == id && Self.securityModes($0) == security }
                 .sorted { $0.rssiValue > $1.rssiValue }
+        } catch where WiFiScanBusy.matches(error) {
+            mark(.scanFailed, error: NSError(domain: NSPOSIXErrorDomain, code: Int(EBUSY)))
+            candidates = [selected]
         } catch {
             mark(.scanFailed, error: error as NSError)
             return (attempt, error)
@@ -180,6 +183,10 @@ public actor WiFiConnection {
         guard let interface = CWWiFiClient.shared().interface() else { throw WiFiError.unavailable }
         interface.disassociate()
         guard interface.ssid() == nil else { throw WiFiError.notDisconnected }
+    }
+    public func forget(_ name: String) async throws {
+        guard let interface = CWWiFiClient.shared().interface()?.interfaceName else { throw WiFiError.unavailable }
+        try await NetworkTools.forgetWiFi(name, interface: interface)
     }
     public func power(_ on: Bool) throws {
         guard let interface = CWWiFiClient.shared().interface() else { throw WiFiError.unavailable }

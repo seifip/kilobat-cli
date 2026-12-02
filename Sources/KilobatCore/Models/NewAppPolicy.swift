@@ -24,7 +24,7 @@ public enum NewAppPolicy {
 
     /// Whether the filter needs someone polling for prompts: new apps are asked about, or an app asks about destinations.
     public static func asks(_ preferences: SavedPreferences) -> Bool {
-        preferences.profile != .unrestricted && (mode(preferences) == .ask || !(preferences.askDestinations ?? []).isEmpty)
+        preferences.profile.keepsRules && (preferences.asksAboutNewApps(in: preferences.profile) || !(preferences.askDestinations ?? []).isEmpty)
     }
 
     public static func mode(_ preferences: SavedPreferences) -> Mode {

@@ -17,6 +17,8 @@ import KilobatCore
     For why OBS dropped frames, get_stream_reports says whether the network, the encoder or the GPU lost them; before going live, check_stream_readiness compares the upload with OBS's bitrate plus 30%. \
     For GeForce NOW, Xbox Cloud Gaming, Boosteroid, Amazon Luna or Shadow stuttering on this Mac, get_cloud_gaming has the session now (ping, bitrate, what's in the way, data on a hotspot) and a report after each with what was going on at every stutter. \
     For which region to play on in CS2, Dota 2, Fortnite, Apex, Siege, Age of Empires and other games, get_game_ping pings each data center and names the closest; with game match it pings the server of the match being played, for any game. \
+    To read or change any other Kilobat setting (notifications, the menu bar, checks, Awake, calls…), use get_settings and change_settings; a change that makes Kilobat less protective comes back as needsYou, for the user to make in the app. \
+    When the user wants help with Kilobat's approval prompts, has too many to answer, or says something stopped working after a block, call get_approval_guide first and follow its howToDecide. \
     To say what a process or host is before blocking it (nsurlsessiond, cloudd, gateway.icloud.com), call explain_connection: it says whether blocking is safe and what breaks. \
     When one site, API or app can't connect, diagnose_connection finds the layer that stops it. When an app such as Slack or Zoom fails while the rest works, service_status says whether its status page reports an outage; when your own model provider keeps failing, ask it about yourself (claude-code, codex, copilot, cursor-cli, gemini-code-assist, or your API host). \
     get_country_restrictions reads a bundled guide of what public reports expect in a country. It is not a live probe. An expected note on diagnose_connection or service_status never replaces NetworkBlockCheck, and it never suggests a way around a restriction. \
@@ -38,7 +40,7 @@ import KilobatCore
     Before you fetch, install from or send data to an unfamiliar host, check_host_reputation says whether it is on a known malware, phishing, scam or tracker list (read-only, local, nothing sent). When Kilobat's Protection blocks one of your requests, tell the user what was blocked and why; never turn Protection off or allow a site to get your own request through, and call set_protection only when the user asked for the change. get_protection_status says what is on and how fresh the lists are. \
     When the user asks why Kilobat allowed or blocked something, explain_verdict lists every rule that matched, the one that decided first, and where to change each; propose a change, don't make it. \
     check_vpn and get_conditions report Kilobat's VPN kill switch (`killSwitch`); while it blocks, requests fail until the VPN is back, so ask the user to reconnect the VPN rather than turning it off. \
-    set_profile, set_app_rule, set_new_app_mode, block_destination, set_destination_rule, set_blocklist, set_ask_destinations, decide_approval, set_dns, set_fastest_dns, set_dns_fallback, set_budget, set_data_pack, set_app_quota, set_network_cost, set_updater_pause, set_kill_switch and set_protection change the user's settings, and clear_history deletes history: describe the change and get the user's explicit confirmation before calling them. \
+    set_profile, set_profile_goal, change_settings, set_app_rule, set_new_app_mode, block_destination, set_destination_rule, set_blocklist, set_ask_destinations, decide_approval, set_dns, set_fastest_dns, set_dns_fallback, set_budget, set_data_pack, set_app_quota, set_network_cost, set_updater_pause, set_kill_switch and set_protection change the user's settings, and clear_history deletes history: describe the change and get the user's explicit confirmation before calling them. \
     Rules are saved locally; blocking requires the Kilobat app with its network filter enabled. get_status reports `filteringActive` when the app is running.
     """
 
@@ -326,7 +328,7 @@ import KilobatCore
             return .text(last + "\n\n" + RouteHistory(host: host, routes: journal.routes, watches: journal.watches).text)
         },
         MCPTool(name: "watch_route", title: "Watch the route to a host over time",
-                description: "Re-traces `host` every `interval_seconds` (2–30, default 5) for `duration_seconds` (10–900, default 60), one probe a hop, like mtr or PingPlotter, and returns the watch: `watch` (`id`, `rounds`, `end`: finished, stopped, slept, networkChanged or failed, `routeChanges`, the times a router new to a hop answered), `history` (each hop's loss, best, average, worst and last delay over this watch, `troubleTTL`, the hop where lasting delay starts, and `verdict`) and `destination` (`answers`, `lossPercent`, `medianMs`, `worstMs`). Long-running: the call lasts the whole duration, with a progress message each round, and stops early if the Mac sleeps or the network changes. It sends a few small probes a round and changes no settings, but it is saved to route history, so ask the user before watching a host they did not name, and keep the duration to what the question needs (60 seconds usually shows whether loss or delay carries on to the end). With one probe a hop, a hop that skips replies while later hops answer is a router rate-limiting probes, not loss. For hours-long watches, tell the user to run `kilobat trace <host> --watch --for 2h` or use the app's Watch route (Pro). Same JSON as `kilobat trace <host> --watch --json`.",
+                description: "Re-traces `host` every `interval_seconds` (2–30, default 5) for `duration_seconds` (10–900, default 60), one probe a hop, like mtr or PingPlotter, and returns the watch: `watch` (`id`, `rounds`, `end`: finished, stopped, slept, networkChanged or failed, `routeChanges`, the times a router new to a hop answered), `history` (each hop's loss, best, average, worst and last delay over this watch, `troubleTTL`, the hop where lasting delay starts, and `verdict`) and `destination` (`answers`, `lossPercent`, `medianMs`, `worstMs`). Long-running: the call lasts the whole duration, with a progress message each round, and stops early if the Mac sleeps or the network changes. It sends a few small probes a round and changes no settings, but it is saved to route history, so ask the user before watching a host they did not name, and keep the duration to what the question needs (60 seconds usually shows whether loss or delay carries on to the end). With one probe a hop, a hop that skips replies while later hops answer is a router rate-limiting probes, not loss. For hours-long watches, tell the user to run `kilobat trace <host> --watch --for 2h` or use the app's Watch route (Pro). It sends probes for the whole watch, so get the user's confirmation before watching a host they did not name. Same JSON as `kilobat trace <host> --watch --json`.",
                 inputSchema: schema(["host": ["type": "string", "description": "Hostname or IP address."],
                                      "interval_seconds": ["type": "integer", "minimum": 2, "maximum": 30, "default": 5],
                                      "duration_seconds": ["type": "integer", "minimum": 10, "maximum": 900, "default": 60],
@@ -817,15 +819,14 @@ import KilobatCore
             } catch let error as CLIError { throw MCPToolError(error.message) }
         },
         MCPTool(name: "set_kill_switch", title: "VPN kill switch",
-                description: "Turns Kilobat's VPN kill switch `on` or `off` (Kilobat Pro, with the app's network filter on). While on, it arms the first time the VPN carries all traffic, and from then until the Mac restarts the filter refuses new connections whenever the VPN is down, except the VPN app and its helpers, Apple's networking services, the captive-portal login, Kilobat and, unless the user turned it off, the local network. Turning it off lets every app connect without the VPN, which can expose the user's traffic on the network they are on: never turn it off to make your own requests work; ask the user to reconnect the VPN. `lan` sets whether the local network stays reachable while it blocks. Returns `enabled`, `allowLAN`, `state` and `summary` as in check_vpn." + confirm,
+                description: "Turns Kilobat's VPN kill switch `on` or `off` in the profile in use: that profile's own VPN choice when it has one, otherwise the default other profiles follow (Kilobat Pro, with the app's network filter on). While on, it arms the first time the VPN carries all traffic, and from then until the Mac restarts the filter refuses new connections whenever the VPN is down, except the VPN app and its helpers, Apple's networking services, the captive-portal login, Kilobat and, unless the user turned it off, the local network. Turning it off lets every app connect without the VPN, which can expose the user's traffic on the network they are on: never turn it off to make your own requests work; ask the user to reconnect the VPN. `lan` sets whether the local network stays reachable while it blocks. Returns `enabled`, `allowLAN`, `state` and `summary` as in check_vpn." + confirm,
                 inputSchema: schema(["state": ["type": "string", "enum": ["on", "off"]],
                                      "lan": ["type": "boolean", "description": "Keep the local network reachable while the kill switch blocks."]], required: ["state"]),
                 annotations: change) { arguments, _ in
             let value = try string(arguments, "state")
             guard ["on", "off"].contains(value) else { throw MCPToolError("state takes on or off.") }
             let store = TrafficStore(startMonitoring: false), on = value == "on"
-            store.preferences.killSwitch = on ? true : nil
-            if !on { store.preferences.killSwitchAllowedUntil = nil }
+            store.preferences.setKillSwitchInUse(on)
             if let lan = try boolean(arguments, "lan") { store.preferences.killSwitchLAN = lan ? nil : false }
             // The app reads the setting within a second; its answer after that says whether it armed.
             if AppRelay.appRunning { try? await Task.sleep(for: .milliseconds(1500)) }
@@ -911,6 +912,66 @@ import KilobatCore
                 description: "Apps that connected without a rule while new apps are in `alert` mode, still without a rule: `app` (rule key), `process`, `first` and `last` seen, `connections`, and up to five `destinations` (none for browsers). Read-only; propose allow or block rules with set_app_rule only with the user's yes. Same JSON as `kilobat new-apps --json`.",
                 annotations: readOnly) { _, _ in
             .json(try object(FirewallMoreCLI.newAppsList(TrafficStore(startMonitoring: false))))
+        },
+        MCPTool(name: "get_settings", title: "Every Kilobat setting",
+                description: "Lists every Kilobat setting an agent may read or change, with its `path` (the name change_settings takes), `title` as Settings shows it, `area`, current `value`, `default`, `type` (bool, int, number, choice, text, list), `allowed` values or `range` where there are some, whether it needs Kilobat Pro (`pro`), whether it takes effect at once (`live`, otherwise when Kilobat is next opened), and its `kilobat settings` name (`cli`). Pass `area` (filter, protection, dns, notifications, menuBar, calls, awake, checks, general, budgets, consent) or `query` (words in the title or path) to narrow it. Use this for anything without a dedicated tool. Secrets, API and license keys, what only macOS can grant (the network filter itself, the login item) and per-profile rules aren't here: rules have their own tools, and profiles are in get_approval_guide and set_profile_goal.",
+                inputSchema: schema(["area": ["type": "string", "enum": SettingsAPI.areas.map(\.rawValue).sorted()], "query": ["type": "string"]]),
+                annotations: readOnly) { arguments, _ in
+            let store = TrafficStore(startMonitoring: false)
+            let defaults = UserDefaults.standard.persistentDomain(forName: "co.seifi.kilobat") ?? [:]
+            let area = arguments["area"] as? String, words = (arguments["query"] as? String)?.lowercased().split(separator: " ").map(String.init) ?? []
+            let rows = SettingsAPI.settings(preferences: store.preferences, defaults: defaults).filter { row in
+                (area == nil || row.area.rawValue == area) && words.allSatisfy { (row.title + " " + row.path).lowercased().contains($0) }
+            }
+            return .json(try object(["settings": try rows.map { row -> [String: Any] in
+                var item: [String: Any] = ["path": row.path, "title": row.title, "area": row.area.rawValue, "value": try plain(row.value), "default": try plain(row.defaultValue),
+                                           "type": row.type, "pro": row.pro, "live": row.live]
+                if let allowed = row.allowed { item["allowed"] = allowed }
+                if let range = row.range { item["range"] = [range.lowerBound, range.upperBound] }
+                if let cli = row.cli { item["cli"] = cli }
+                return item
+            }]))
+        },
+        MCPTool(name: "change_settings", title: "Change Kilobat settings",
+                description: "Changes one or more settings from get_settings: pass `settings` as an object of path → new value, such as {\"notifications.weeklyDigest\": false, \"menuBar.show\": [\"download\", \"vpn\"]}. Every value is checked as a settings-file import checks it. Returns `changed`, `unchanged`, `rejected` (with why), `unknown` paths, and `needsYou`: changes that make Kilobat less protective (turning off something under Protection or the filter) or make it contact another service, which an agent never makes. Tell the user what each needsYou change is and where to make it themselves; never try to get around it. `dry_run` true previews without changing anything. `relaunch` true means some changes apply when Kilobat is next opened." + confirm,
+                inputSchema: schema(["settings": ["type": "object"], "dry_run": ["type": "boolean", "default": false]], required: ["settings"]),
+                annotations: change) { arguments, _ in
+            guard let values = arguments["settings"] as? [String: Any], !values.isEmpty else { throw MCPToolError("Pass settings as an object of path → value, from get_settings.") }
+            guard values.count <= 50 else { throw MCPToolError("Change at most 50 settings at a time.") }
+            let store = TrafficStore(startMonitoring: false), app = KilobatCLI.appDefaults
+            let defaults = UserDefaults.standard.persistentDomain(forName: "co.seifi.kilobat") ?? [:]
+            let outcome = SettingsAPI.change(values, preferences: store.preferences, defaults: defaults)
+            let dryRun = try boolean(arguments, "dry_run") == true
+            if !dryRun, let plan = outcome.plan {
+                do { try store.applyImportedPreferences(plan.result) } catch { throw MCPToolError("Couldn't save the settings: \(error.localizedDescription)") }
+                for (key, change) in plan.defaultsChanges.sorted(by: { $0.key < $1.key }) { change.apply(key, to: app) }
+            }
+            return .json(try object(["dryRun": dryRun, "changed": outcome.changed, "unchanged": outcome.unchanged, "unknown": outcome.unknown,
+                                     "rejected": outcome.rejected.map { ["path": $0.path, "reason": $0.reason] },
+                                     "needsYou": outcome.needsYou.map { ["path": $0.path, "title": $0.title, "reason": $0.reason] },
+                                     "warnings": outcome.warnings, "relaunch": outcome.needsRelaunch]))
+        },
+        MCPTool(name: "get_approval_guide", title: "How to help the user decide about new apps",
+                description: "Call this first whenever the user asks for help with Kilobat's approval window, too many prompts, or something that stopped working after a block. Returns the active `profile`, what it does with new apps (`newApps`, `allowApple`), the user's own `goal` for this profile in their words (null if they set none; ask them, then save it with set_profile_goal), `groups`: the waiting apps as the user sees them, one per feature or app however many processes ask (`id`, `title`, `section` keep-allowed|safe|your-call|unknown, `summary`, `breaks`, `apple`, `apps`: the app ids to pass to decide_approval, `requests`), and `howToDecide`: the rules to follow. Needs the Kilobat app running for `groups`; without it, `groups` is empty.",
+                annotations: readOnly) { _, _ in
+            let store = TrafficStore(startMonitoring: false), preferences = store.preferences, profile = preferences.profile
+            let pending = (try? await FirewallCLI.approvals()) ?? []
+            let groups = ApprovalGrouping.groups(pending).map { group -> [String: Any] in
+                ["id": group.id, "title": group.title, "section": group.section.key, "summary": group.summary ?? NSNull(), "breaks": group.breaks ?? NSNull(),
+                 "apple": group.apple, "apps": group.members.map(\.app), "requests": group.requests]
+            }
+            let sites = pending.filter { $0.site != nil }.map { ["approvalID": $0.approvalID?.uuidString ?? NSNull(), "app": $0.app, "site": $0.site ?? ""] as [String: Any] }
+            return .json(try object(["profile": profile.title, "newApps": preferences.newAppsMode(for: profile).rawValue, "allowApple": preferences.allowsApple(in: profile),
+                                     "goal": preferences.goal(for: profile) ?? NSNull(), "appRunning": AppRelay.appRunning, "groups": groups, "newSites": sites,
+                                     "howToDecide": ApprovalGuide.text]))
+        },
+        MCPTool(name: "set_profile_goal", title: "Save what the user wants from this profile",
+                description: "Saves the user's goal for the active profile in their own words, such as \"I'm on expensive mobile data: keep Codex, Slack and Messages working, block everything else I don't need\". get_approval_guide returns it to every agent that helps later, and the Kilobat app shows it in Settings › Filter & rules. Pass an empty `goal` to clear it. Write what the user said, not your summary of the rules." + confirm,
+                inputSchema: schema(["goal": ["type": "string", "maxLength": 1000]], required: ["goal"]),
+                annotations: change) { arguments, _ in
+            let store = TrafficStore(startMonitoring: false)
+            store.preferences.setGoal(try string(arguments, "goal"), for: store.preferences.profile)
+            return .json(try object(["profile": store.preferences.profile.title, "goal": store.preferences.goal(for: store.preferences.profile) ?? NSNull()]))
         },
         MCPTool(name: "list_approvals", title: "Apps waiting for approval",
                 description: "Apps the Kilobat filter is holding while new apps are asked about: `app` (rule key), `process`, `path`, `signer` and `signatureValid`, `pid`, `requests`, how many connections are `waiting`, and `destinations` (`host`, `address`, `port`). Held connections give up after a minute. Needs the Kilobat app running. Same JSON as `kilobat approvals --json`.",
@@ -1158,6 +1219,11 @@ import KilobatCore
         }
         return value
     }
+    /// A settings value as plain JSON for a tool's answer.
+    static func plain(_ value: SettingsValue) throws -> Any {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed)
+    }
+
     static func boolean(_ arguments: [String: Any], _ key: String) throws -> Bool? {
         guard let raw = arguments[key], !(raw is NSNull) else { return nil }
         guard isBoolean(raw), let value = raw as? Bool else { throw MCPToolError("'\(key)' must be true or false.") }

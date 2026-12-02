@@ -55,6 +55,12 @@ public struct KillSwitchState: Codable, Sendable, Equatable {
         }
     }
     public static func allowLAN(_ preferences: SavedPreferences) -> Bool { preferences.killSwitchLAN != false }
+    /// Profiles that set the kill switch apart from the default, in the order they're listed: those that always wait
+    /// for the VPN, and those that never do.
+    public static func overrides(_ preferences: SavedPreferences) -> (required: [NetworkProfile], off: [NetworkProfile]) {
+        let profiles = preferences.definedProfiles
+        return (profiles.filter { preferences.vpnRequirement(for: $0) == .required }, profiles.filter { preferences.vpnRequirement(for: $0) == .off })
+    }
 
     /// The state for this moment. `armed` comes from `arm`; `exit` is the latest reading of the route and VPN list.
     public static func evaluate(_ preferences: SavedPreferences, pro: Bool, filterActive: Bool, exit: ExitPath, armed: Bool, now: Date = Date()) -> KillSwitchState {

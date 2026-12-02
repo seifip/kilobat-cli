@@ -673,12 +673,10 @@ import KilobatCore
                         store.preferences.cutOpenConnections = try toggle(value) ? nil : false; store.preferences.cutOpenConnectionsOnly = nil
                     }
                 }),
-        Setting(key: "kill-switch", values: "on|off", detail: "Pro: block new connections while the VPN is down; arms once the VPN has carried all traffic since boot (see kilobat vpn)",
+        Setting(key: "kill-switch", values: "on|off", detail: "Pro: block new connections while the VPN is down, in the profile in use; arms once the VPN has carried all traffic since boot (see kilobat vpn)",
                 read: { KillSwitchState.enabled($0.preferences) ? "on" : "off" },
                 write: { store, value in
-                    let on = try toggle(value)
-                    store.preferences.killSwitch = on ? true : nil
-                    if !on { store.preferences.killSwitchAllowedUntil = nil }
+                    store.preferences.setKillSwitchInUse(try toggle(value))
                 }),
         Setting(key: "kill-switch-lan", values: "on|off", detail: "While the kill switch blocks, still reach printers, file shares and other devices on the local network",
                 read: { KillSwitchState.allowLAN($0.preferences) ? "on" : "off" }, write: { store, value in store.preferences.killSwitchLAN = try toggle(value) ? nil : false }),

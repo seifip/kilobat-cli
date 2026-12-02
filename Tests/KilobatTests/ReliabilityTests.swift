@@ -18,6 +18,7 @@ import Testing
 
         let path = try directory(); defer { try? FileManager.default.removeItem(at: path) }
         let store = TrafficStore(directory: path, startMonitoring: false)
+        store.preferences.profile = .travel
         store.preferences.defaultAllow = false
         store.preferences.rules["Travel"] = ["process:com.docker.back": true]
         #expect(store.isAllowed("process:com.docker.backend"))

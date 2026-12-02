@@ -388,6 +388,8 @@ public enum SettingsFile {
             "awake.lidClosed", "awake.lidForAwake",
             // No Settings row.
             "localReachOnJoin",
+            // Which model answers new apps: its API key is in this Mac's Keychain, and the log is what it decided here.
+            "decider.provider", "decider.log",
             // State and identity.
             "onboarding.done", "loginItemDefaulted", "hints.firstSeen", "hints.lastShown", "hints.menuOpens", "hints.seen", "blockAlertsSent", "serviceAlertsSent",
             CreditAlert.notifiedKey, CreditAlert.lastKey, "digest.last", "dns.offerDismissed", "bluetoothAudioLastAlert", "share.week.dismissed",
@@ -693,7 +695,7 @@ public struct SettingsBackup: Equatable, Sendable {
     var appLimits: [SettingsAppLimit] { (try? value(at: "appLimits")?.decoded([SettingsAppLimit].self)) ?? [] }
 
     /// Types and lists in `settings`; what this version doesn't know, or never imports, is listed rather than refused.
-    private mutating func check() throws {
+    mutating func check() throws {
         func wrong(_ path: String) -> SettingsBackupError { .invalid(String(localized: "“\(path)” holds the wrong kind of value.", comment: "Settings file error")) }
         /// Unknown objects are searched too: a key that never travels is named as such wherever it sits.
         func walk(_ object: [String: SettingsValue], _ prefix: String) throws -> (unknown: [String], never: [String]) {

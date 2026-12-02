@@ -98,6 +98,9 @@ public final class TrafficStore {
     /// Interface counters, nil to count only what processes account for, as the tests do. A reading of nil is a failure.
     var readCounters: (() -> [String: ByteCount]?)? = nil
     var startTime: (Int32) -> Date? = TrafficAttribution.startTime
+    /// The route the Mac is on now, as the filter reads it, and the Wi-Fi name on an interface; replaced in tests.
+    @ObservationIgnored var liveRoute: () -> ProfileNetworkPath.Route? = { ProfileNetworkPath.route() }
+    @ObservationIgnored var liveWiFiName: (String) -> String? = { CWWiFiClient.shared().interface(withName: $0)?.ssid() }
     /// The app a process belongs to, by its ancestors; replaced in tests.
     var ownerPath: (Int32) -> String? = ProcessOwnership.applicationPath
     private var interfaces = InterfaceTally()
@@ -138,7 +141,9 @@ public final class TrafficStore {
         var loaded = SavedPreferences()
         switch StoredJSON.load(self.directory.appendingPathComponent("preferences.json"), quarantine: ownsFiles) as StoredJSON.Loaded<SavedPreferences> {
         case .value(let value): loaded = value; preferencesUnreadable = !ownsFiles && (value.schema ?? 0) > SavedPreferences.currentSchema
-        case .missing: break
+        // A new install has made no rules, so nothing is in force until the person picks a profile or a metered
+        // network brings in Essentials. Starting in Essentials, the filter's switch blocked every app at once.
+        case .missing: loaded.profile = .unrestricted
         case .unreadable: preferencesUnreadable = !ownsFiles
         }
         loaded.settleProfiles()
@@ -431,16 +436,23 @@ public final class TrafficStore {
         hotspotNames = Array((hotspotNames.filter { $0 != ssid } + (osExpensive ? [ssid] : [])).suffix(50))
         if ownsFiles { persist(hotspotNames, as: "hotspot-names.json") }
     }
-    /// Confirm the actual Wi-Fi name using the app's Location permission. Read the
-    /// route again afterwards in case the Mac switched networks during the name read.
+    /// Ties the live route's signature to this check's network key, so the filter, which reads the route itself,
+    /// arrives at the same network as the app. On Wi-Fi the name is confirmed with the app's Location permission,
+    /// and the route is read again afterwards in case the Mac switched networks during the name read. On a wired
+    /// link the route must have the check's interface, router address and router hardware.
     private func confirmRoute(_ snapshot: DiagnosticSnapshot) {
-        guard snapshot.networkIdentified, snapshot.wiredInterface == nil, let ssid = snapshot.radio.ssid,
-              let route = ProfileNetworkPath.route(), let signature = route.signature,
-              route.interface == snapshot.radio.interface, route.gateway == (snapshot.physicalGateway ?? snapshot.gateway),
-              networkSessions[snapshot.networkKey]?.routeSignature != signature,
-              CWWiFiClient.shared().interface(withName: route.interface)?.ssid() == ssid,
-              ProfileNetworkPath.route()?.signature == signature else { return }
+        guard snapshot.networkIdentified, let route = liveRoute(), let signature = route.signature,
+              route.describes(wired: snapshot.wiredInterface, radio: snapshot.radio.interface,
+                              gateway: snapshot.physicalGateway ?? snapshot.gateway, gatewayMAC: snapshot.gatewayMAC),
+              networkSessions[snapshot.networkKey]?.routeSignature != signature else { return }
+        if snapshot.wiredInterface == nil {
+            guard let ssid = snapshot.radio.ssid, liveWiFiName(route.interface) == ssid, liveRoute()?.signature == signature else { return }
+        }
         if networkSessions[snapshot.networkKey] == nil { networkSessions[snapshot.networkKey] = NetworkSession(name: snapshot.networkName) }
+        // One network per signature: an earlier key for this same link, its service since renamed, gives it up.
+        for key in networkSessions.keys where key != snapshot.networkKey && networkSessions[key]?.routeSignature == signature {
+            networkSessions[key]?.routeSignature = nil
+        }
         networkSessions[snapshot.networkKey]?.routeSignature = signature
         confirmedRouteRevision &+= 1
         persist(networkSessions, as: "network-sessions.json")
