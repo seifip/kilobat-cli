@@ -28,6 +28,8 @@ Homebrew also installs `kb` as a short alias for `kilobat`.
 
 [Walkthrough: diagnose a stalled Mac connection](docs/diagnose-a-stalled-connection.md) using live app traffic and a host check side by side.
 
+Using your phone as a hotspot? [Find which Mac app is using your data](https://kilobat.app/save-hotspot-data?ref=cli&utm_source=github&utm_medium=owned_web&utm_campaign=dec26_mac_hotspot&utm_content=cli_readme_hotspot#plan) and see what you can pause until you’re back on Wi-Fi.
+
 Keep your Mac awake until a command finishes:
 
 ```sh
