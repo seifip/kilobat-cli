@@ -26,6 +26,8 @@ Homebrew also installs `kb` as a short alias for `kilobat`.
 | Whether traffic leaves through a VPN | `kilobat ip` |
 | Whether this connection suits a long job | `kilobat conditions` |
 
+[Walkthrough: diagnose a stalled Mac connection](docs/diagnose-a-stalled-connection.md) using live app traffic and a host check side by side.
+
 Keep your Mac awake until a command finishes:
 
 ```sh
