@@ -95,7 +95,7 @@ public struct HostLookup: Sendable {
         prune(now: Date())
     }
 
-    /// Polls the process tree every half second on a background queue while recording.
+    /// Reconciles the process tree every two seconds while recording. The fork watcher handles new children between polls.
     public func startPolling() {
         guard timer == nil else { return }
         timer = Self.pollTimer(tree: tree, polling: polling)
@@ -103,7 +103,7 @@ public struct HostLookup: Sendable {
     /// Nonisolated, so its handler isn't a main-actor closure: it runs on the timer's own queue.
     private nonisolated static func pollTimer(tree: AgentProcessTree, polling: PollingFlag) -> DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "co.seifi.kilobat.agent-tree", qos: .utility))
-        timer.schedule(deadline: .now() + 0.5, repeating: 0.5, leeway: .milliseconds(150))
+        timer.schedule(deadline: .now() + 0.5, repeating: 2, leeway: .milliseconds(250))
         timer.setEventHandler { if polling.on { tree.poll() } }
         timer.resume()
         return timer
@@ -315,7 +315,7 @@ public struct HostLookup: Sendable {
                                                             first: event.date, last: event.date, connections: 1, blocked: detail.kind.rawValue, blockedBy: detail.list))
         }
         dirty = true; structureChanged = true
-        persist(now: event.date, force: true)
+        persist(now: Date())
         return true
     }
 

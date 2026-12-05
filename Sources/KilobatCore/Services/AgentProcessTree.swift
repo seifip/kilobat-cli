@@ -58,7 +58,7 @@ public struct ProcessSource: Sendable {
 }
 
 /// Which agent each process belongs to: every descendant of an agent's process (through shells, npm, make…) is
-/// the nearest agent's, and stays so once seen even after it is reparented to launchd. Walked every half second; with
+/// the nearest agent's, and stays so once seen even after it is reparented to launchd. Reconciled periodically; with
 /// `watchForks`, the kernel also reports each fork of a process already in a tree (kqueue), so a curl that runs for
 /// a tenth of a second is placed while it runs, and nettop's rows about it after it exits still count.
 public final class AgentProcessTree: @unchecked Sendable {
