@@ -21,7 +21,7 @@ import Testing
     /// Registered values are never saved, and notifications stay off outside an app bundle.
     /// The test runner's own CPU never counts: processes come from a made-up tree.
     private func store(directory: URL? = nil, quietMinutes: Int = 3, processes: FakeProcesses = FakeProcesses()) -> SessionStore {
-        let defaults = UserDefaults(suiteName: "co.seifi.kilobat.tests." + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         defaults.register(defaults: ["awake.agents": false, "awake.notify": false, "awake.quietMinutes": quietMinutes, "awake.webhook": ""])
         let sessions = SessionStore(directory: directory, defaults: defaults)
         sessions.probe = processes.probe

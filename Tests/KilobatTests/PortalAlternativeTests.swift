@@ -15,9 +15,7 @@ import Testing
         #expect(watch.state == .hidden)
     }
     @Test func explicitTrialThenRememberOnlyThisNetwork() async {
-        let suite = "PortalAlternativeTests.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = FixtureDefaults(product: "Kilobat")
         let watch = PortalAlternative(defaults: defaults)
         watch.context(network: "a", identified: true, wifi: true, reachable: true)
         for offset in [0.0, 31.0] { watch.observe(PortalCheck(state: .offline), normal: true, reachable: true, wifi: true, now: Date().addingTimeInterval(offset)) }

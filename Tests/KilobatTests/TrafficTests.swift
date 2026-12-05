@@ -109,9 +109,7 @@ struct TrafficTests {
     }
 
     @Test func theSettingChoosesBitsOrBytes() {
-        let suite = "kilobat-test-bits-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = FixtureDefaults(product: "Kilobat")
         #expect(TrafficFormat.shownRate(400_000, defaults: defaults) == TrafficFormat.rate(400_000), "bytes until the person asks for bits")
         defaults.set(true, forKey: TrafficFormat.bitsKey)
         #expect(TrafficFormat.shownRate(400_000, defaults: defaults) == TrafficFormat.bitRate(400_000))

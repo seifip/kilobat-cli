@@ -101,6 +101,17 @@ struct LidKeeperTests {
         #expect(fake.sets == [true, false] && fake.sleepDisabled == false && keeper.marker == nil)
     }
 
+    @Test func verifiesThePowerSettingAtEachCheckAndRenewal() {
+        let fake = FakePower(), keeper = keeper(fake)
+        let request = LidLease(until: start + 600, reason: "Build")
+        _ = keeper.hold(request, now: start)
+        fake.sleepDisabled = false
+        #expect(keeper.check(now: start + 10).lease != nil && fake.sleepDisabled == true)
+        fake.sleepDisabled = false
+        fake.setWorks = false
+        #expect(keeper.hold(request, now: start + 20).lease == nil)
+    }
+
     @Test func leavesSleepDisabledOnWhenSomethingElseSetIt() {
         let fake = FakePower(); fake.sleepDisabled = true
         let keeper = keeper(fake)
@@ -207,8 +218,7 @@ struct AwakeOptionsTests {
     let start = Date()
     /// Registered defaults are shared by every test in the process, so each store is set up through its properties instead.
     private func store(_ configure: (SessionStore) -> Void = { _ in }) -> (SessionStore, LidRecorder) {
-        let suite = "co.seifi.kilobat.tests." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         let sessions = SessionStore(defaults: defaults), recorder = LidRecorder()
         sessions.probe = FakeProcesses().probe
         sessions.notify = false; sessions.webhook = ""; sessions.quietMinutes = 3
@@ -216,7 +226,7 @@ struct AwakeOptionsTests {
         sessions.allowLidClosed = true; sessions.lidClosedForAwake = false
         sessions.lidBatteryFloor = 20; sessions.lidOnlyOnAC = false; sessions.lidMaxHours = 4
         configure(sessions)
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: defaults.domain)
         sessions.lid = recorder
         return (sessions, recorder)
     }

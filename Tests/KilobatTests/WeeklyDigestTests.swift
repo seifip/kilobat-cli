@@ -284,7 +284,7 @@ struct WeeklyDigestTests {
     }
 
     @Test func scheduleSettingsRoundTrip() {
-        let defaults = UserDefaults(suiteName: "digest-tests-\(UUID().uuidString)")!
+        let defaults = FixtureDefaults(product: "Kilobat")
         #expect(DigestSchedule.load(defaults) == DigestSchedule())
         DigestSchedule(enabled: false, weekday: 6, hour: 17).save(defaults)
         #expect(DigestSchedule.load(defaults) == DigestSchedule(enabled: false, weekday: 6, hour: 17))

@@ -9,15 +9,14 @@ import Testing
 
     /// Activations come from the test, not the workspace, and the battery is whatever the test says.
     private func store(_ power: Power = Power()) -> SessionStore {
-        let suite = "co.seifi.kilobat.tests." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         let sessions = SessionStore(defaults: defaults)
         sessions.probe = FakeProcesses().probe
         sessions.observesWorkspace = false
         sessions.readPower = { power.state }
         sessions.notify = false; sessions.webhook = ""; sessions.keepAwakeForAgents = false
         sessions.allowLidClosed = false; sessions.lidBatteryFloor = 20
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: defaults.domain)
         return sessions
     }
 

@@ -174,7 +174,7 @@ struct PlanCheckTests {
     // MARK: Plans and the report
 
     @Test func plansPerNetworkWithTheOldSinglePlanBehind() {
-        let defaults = UserDefaults(suiteName: "PlanCheckTests-\(UUID().uuidString)")!
+        let defaults = FixtureDefaults(product: "Kilobat")
         #expect(PlanSpeeds.plan(for: "home", defaults) == nil)
         defaults.set(100.0, forKey: PlanSpeeds.legacyKey)
         #expect(PlanSpeeds.plan(for: "home", defaults) == 100)

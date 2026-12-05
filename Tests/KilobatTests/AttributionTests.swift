@@ -243,7 +243,7 @@ import Testing
         let processes = FakeProcesses()
         // Two Claude Code sessions (800, 900) each run curl (801, 901); another curl (999) belongs to neither.
         processes.children = [800: [801], 900: [901]]; processes.alive = [800, 801, 900, 901, 999]
-        let defaults = UserDefaults(suiteName: "co.seifi.kilobat.tests." + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         defaults.register(defaults: ["awake.agents": false, "awake.notify": false, "awake.quietMinutes": 3, "awake.webhook": ""])
         let sessions = SessionStore(directory: nil, defaults: defaults)
         sessions.probe = processes.probe

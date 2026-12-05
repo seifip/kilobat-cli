@@ -206,7 +206,7 @@ struct SendLaterTests {
             traffic = TrafficStore(directory: folder, startMonitoring: false)
             traffic.networkKey = "hotspot"; traffic.networkName = "Phone hotspot"; traffic.connected = true; traffic.osExpensive = true
             traffic.apps = [AppTraffic(id: id, name: name, processIDs: [child.processIdentifier])]
-            let defaults = UserDefaults(suiteName: "send-later-\(UUID().uuidString)")!
+            let defaults = FixtureDefaults(product: "Kilobat")
             store = UploadStore(ledger: ledger, defaults: defaults)
             store.allowed = { pro }
             store.frontmost = { nil }

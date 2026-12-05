@@ -64,8 +64,7 @@ import CryptoKit
         #expect(throws: (any Error).self) { try TeamsMachineOwnership.load(path: file.path, uid: 501) }
     }
     @Test func ordinaryDefaultsCannotMasqueradeAsMDM() {
-        let name = UUID().uuidString; let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = FixtureDefaults(product: "Kilobat")
         defaults.set("stolen-token", forKey: "TeamToken"); defaults.set(false, forKey: "AutomaticUpdates")
         #expect(TeamsManagedPreferences.string("TeamToken", defaults: defaults) == nil)
         #expect(TeamsManagedPreferences.bool("AutomaticUpdates", defaults: defaults) == nil)

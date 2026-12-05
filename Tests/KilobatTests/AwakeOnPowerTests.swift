@@ -12,9 +12,8 @@ import Testing
     /// The adapter is whatever the test says, and the test reports each switch itself, as the watcher would.
     /// A suite the test names lasts across stores, for a relaunch; the caller removes it.
     private func store(_ power: Power, suite named: String? = nil) -> SessionStore {
-        let suite = named ?? "co.seifi.kilobat.tests." + UUID().uuidString
-        let sessions = SessionStore(defaults: UserDefaults(suiteName: suite)!)
-        defer { if named == nil { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) } }
+        let defaults = named.map { UserDefaults(suiteName: $0)! } ?? FixtureDefaults(product: "Kilobat")
+        let sessions = SessionStore(defaults: defaults)
         sessions.probe = FakeProcesses().probe
         sessions.observesWorkspace = false
         sessions.readPower = { power.state }
@@ -60,7 +59,9 @@ import Testing
     }
 
     @Test func turningItOffLastsAcrossARelaunchOnTheSamePlugIn() {
-        let power = Power(), suite = "co.seifi.kilobat.tests." + UUID().uuidString
+        let power = Power(), fixture = FixtureDefaults(product: "Kilobat")
+        let suite = fixture.domain
+        defer { withExtendedLifetime(fixture) {} }
         power.plug(true)
         let first = store(power, suite: suite)
         first.awakeOnPower = true
@@ -74,11 +75,12 @@ import Testing
         let third = store(power, suite: suite)
         third.watchPower(now: start + 20)
         #expect(!third.powerSuppressed)
-        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
     }
 
     @Test func launchingOrTurningItOnWhilePluggedInStartsIt() {
-        let power = Power(), suite = "co.seifi.kilobat.tests." + UUID().uuidString
+        let power = Power(), fixture = FixtureDefaults(product: "Kilobat")
+        let suite = fixture.domain
+        defer { withExtendedLifetime(fixture) {} }
         power.plug(true)
         UserDefaults(suiteName: suite)!.set(true, forKey: "awake.power")
         let launched = store(power, suite: suite)
@@ -86,7 +88,6 @@ import Testing
         #expect(launched.awakeOnPower && launched.awake == nil)
         launched.watchPower(now: start)
         #expect(launched.awakeByPower && launched.holdingAwake)
-        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
 
         let turnedOn = store(power)
         turnedOn.awakeOnPower = true
@@ -149,6 +150,20 @@ import Testing
         #expect(!sessions.awakeByPower && sessions.history.first?.ended == "Replaced")
         plug(sessions, power, false, at: 15)
         #expect(sessions.mode == .timer(until: start + 3600))
+    }
+
+    @Test func timerAndDownloadsHandBackToPowerWhenTheyFinish() {
+        for mode in [AwakeMode.timer(until: start + 10), .untilQuiet(app: nil, name: "Downloads")] {
+            let power = Power(), sessions = store(power)
+            sessions.awakeOnPower = true
+            sessions.start(mode, now: start)
+            sessions.tick(apps: [], interval: 2, now: start + 2)
+            plug(sessions, power, true, at: 5)
+            sessions.tick(apps: [], interval: 2, now: start + 3600)
+            #expect(sessions.awakeByPower && sessions.holdingAwake)
+            plug(sessions, power, false, at: 3605)
+            #expect(!sessions.holdingAwake)
+        }
     }
 
     @Test func theScreenChoiceApplies() {

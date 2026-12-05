@@ -651,8 +651,10 @@ public enum AgentCatalog {
         awake = nil; mode = nil; awakeByPower = false; samples = []; watchedRate = 0; quietSince = nil
         updateAssertion(now: now)
         archive(session)
+        if reason == "Timer ended" || reason == "Went quiet" { startForPower(now: now) }
         if !["Turned off", "Replaced", "Unplugged"].contains(reason) {
-            alert(reason == "Went quiet" ? String(localized: "Done. Your Mac can sleep again") : String(localized: "Awake timer ended"), String(localized: "Stayed awake \(session.summary)"), session: session)
+            let title = reason == "Went quiet" && holdingAwake ? session.title : reason == "Went quiet" ? String(localized: "Done. Your Mac can sleep again") : String(localized: "Awake timer ended")
+            alert(title, String(localized: "Stayed awake \(session.summary)"), session: session)
         }
     }
 

@@ -160,7 +160,7 @@ public final class LidKeeper: @unchecked Sendable {
             since = now
         }
         self.lease = lease
-        return status
+        return verifyHold(now: now)
     }
 
     @discardableResult public func release(_ reason: String, now: Date = Date()) -> LidHoldStatus {
@@ -179,6 +179,16 @@ public final class LidKeeper: @unchecked Sendable {
             return status
         }
         if let reason = LidPolicy.stop(lease, since: since, power: system.power(), now: now, disconnected: disconnected) { return release(reason, now: now) }
+        return verifyHold(now: now)
+    }
+
+    private func verifyHold(now: Date) -> LidHoldStatus {
+        guard let disabled = system.sleepDisabled() else { return release("couldn’t read the power settings", now: now) }
+        if disabled { return status }
+        // Only repair a setting we own. A new lease can acquire an inherited setting that was withdrawn.
+        guard marker?.previous == false, system.setSleepDisabled(true), system.sleepDisabled() == true else {
+            return release("macOS refused", now: now)
+        }
         return status
     }
 

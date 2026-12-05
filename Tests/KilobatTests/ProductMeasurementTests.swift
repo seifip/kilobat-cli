@@ -13,7 +13,7 @@ import Testing
     }
 }
 @MainActor private func fixture(allowed: Bool = true) -> (ProductMeasurement, MeasurementWire, UserDefaults) {
-    let defaults = UserDefaults(suiteName: "measurement-test-" + UUID().uuidString)!
+    let defaults = FixtureDefaults(product: "Kilobat")
     let wire = MeasurementWire()
     return (ProductMeasurement(defaults: defaults, endpoint: URL(string: "https://example.invalid/api/measurement")!, version: "1.17.0", language: "en", allowed: allowed, transport: wire.send), wire, defaults)
 }
@@ -58,7 +58,7 @@ import Testing
 }
 
 @Test @MainActor func measurementLateRegistrationCannotRestoreWithdrawnConsent() async {
-    let defaults = UserDefaults(suiteName: "measurement-race-" + UUID().uuidString)!
+    let defaults = FixtureDefaults(product: "Kilobat")
     var release: CheckedContinuation<Void, Never>?
     var productEvents = 0
     let client = ProductMeasurement(defaults: defaults, endpoint: URL(string: "https://example.invalid/api/measurement")!, version: "1.17.0", language: "en") { request in

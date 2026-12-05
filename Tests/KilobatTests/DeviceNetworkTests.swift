@@ -178,7 +178,7 @@ struct DeviceNetworkTests {
     }
 
     @MainActor private func store(automatic: Bool, routes: [ConnectionRoute]) -> (InternetPriorityStore, FakeApplier, UserDefaults) {
-        let defaults = UserDefaults(suiteName: "kilobat-priority-" + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         let store = InternetPriorityStore(defaults: defaults)
         let applier = FakeApplier(automatic: automatic, order: ["Wi-Fi", "iPhone USB", "Thunderbolt Bridge"])
         store.applier = applier
@@ -227,7 +227,7 @@ struct DeviceNetworkTests {
 
     @MainActor @Test func goneConnectionRestoresOnlyWithTheHelper() async {
         for automatic in [true, false] {
-            let defaults = UserDefaults(suiteName: "kilobat-priority-" + UUID().uuidString)!
+            let defaults = FixtureDefaults(product: "Kilobat")
             let store = InternetPriorityStore(defaults: defaults)
             let applier = FakeApplier(automatic: automatic, order: ["Wi-Fi", "iPhone USB"])
             store.applier = applier
@@ -251,7 +251,7 @@ struct DeviceNetworkTests {
     }
 
     @MainActor @Test func recoversALeftoverAtLaunch() async {
-        let defaults = UserDefaults(suiteName: "kilobat-priority-" + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         PriorityHold(service: "iPhone USB", interface: "en8", previous: ["Wi-Fi", "iPhone USB"], applied: ["iPhone USB", "Wi-Fi"]).save(defaults)
         let store = InternetPriorityStore(defaults: defaults)
         let applier = FakeApplier(automatic: true, order: ["iPhone USB", "Wi-Fi"])
@@ -259,13 +259,13 @@ struct DeviceNetworkTests {
         await store.recover()
         #expect(applier.order == ["Wi-Fi", "iPhone USB"] && store.hold == nil)
         // On quit, synchronously, through the blocking helper call.
-        let quitting = UserDefaults(suiteName: "kilobat-priority-" + UUID().uuidString)!
+        let quitting = FixtureDefaults(product: "Kilobat")
         PriorityHold(service: "iPhone USB", interface: "en8", previous: ["Wi-Fi", "iPhone USB"], applied: ["iPhone USB", "Wi-Fi"]).save(quitting)
         var sent: [String]?
         InternetPriorityStore(defaults: quitting).quit({ order, _ in sent = order; return true }, current: ["iPhone USB", "Wi-Fi"])
         #expect(sent == ["Wi-Fi", "iPhone USB"] && PriorityHold.load(quitting) == nil)
         // The helper not answering keeps it for the next launch.
-        let failing = UserDefaults(suiteName: "kilobat-priority-" + UUID().uuidString)!
+        let failing = FixtureDefaults(product: "Kilobat")
         PriorityHold(service: "iPhone USB", interface: "en8", previous: ["Wi-Fi", "iPhone USB"], applied: ["iPhone USB", "Wi-Fi"]).save(failing)
         InternetPriorityStore(defaults: failing).quit({ _, _ in false }, current: ["iPhone USB", "Wi-Fi"])
         #expect(PriorityHold.load(failing) != nil)
@@ -286,7 +286,7 @@ struct DeviceNetworkTests {
     }
 
     @MainActor @Test func knowsADeviceNetworkWhateverCarriesTheInternet() async {
-        let defaults = UserDefaults(suiteName: "kilobat-mode-" + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         let priority = InternetPriorityStore(defaults: defaults)
         let applier = FakeApplier(automatic: true, order: ["Wi-Fi", "iPhone USB"])
         priority.applier = applier
@@ -466,7 +466,7 @@ struct DeviceNetworkTests {
     }
 
     @MainActor @Test func preservesDeviceNotesWhenKeychainIsLocked() {
-        let defaults = UserDefaults(suiteName: "kilobat-locked-" + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         let locked = DevicePasswords(get: { _ in nil }, set: { _, _ in -25308 }, remove: { _ in -25308 })
         let notes = DeviceNotesStore(defaults: defaults, keychain: locked)
         var note = DeviceNote(name: "Rover", kind: .robot)
@@ -478,7 +478,7 @@ struct DeviceNetworkTests {
     }
 
     @MainActor @Test func keepsPasswordsOutOfDefaults() throws {
-        let defaults = UserDefaults(suiteName: "kilobat-notes-" + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         let passwords = DevicePasswords.memory()
         let store = DeviceNotesStore(defaults: defaults, keychain: passwords)
         let rover = DeviceNote(name: "Rover", kind: .robot, ssid: "GO2-8A2C1F", address: "192.168.12.1")

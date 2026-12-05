@@ -157,10 +157,10 @@ struct HistoryEraserTests {
     @Test func liveStoresForgetAndSave() throws {
         let folder = try directory()
         let log = AgentNetworkLogStore(directory: folder)
-        let sessions = SessionStore(directory: folder, defaults: UserDefaults(suiteName: "kilobat-test-" + UUID().uuidString)!)
+        let sessions = SessionStore(directory: folder, defaults: FixtureDefaults(product: "Kilobat"))
         #expect(try log.erase(.forget(try #require(HostMatch("example.com"))), now: now) == 0)
         #expect(try sessions.erase(.clear(.all), now: now) == 0)
-        let protection = UserDefaults(suiteName: "kilobat-test-" + UUID().uuidString)!
+        let protection = FixtureDefaults(product: "Kilobat")
         var limiter = ProtectionNoticeLimiter(); limiter.sent = ["npm|malware.example": now - 60]
         protection.set(try JSONEncoder().encode(limiter), forKey: "protection.notices")
         #expect(try ProtectionStore.erase(.forget(try #require(HostMatch("malware.example"))), defaults: protection, now: now) == 1)
@@ -174,7 +174,7 @@ struct HistoryEraserTests {
         let blocked = folder.appendingPathComponent("not-a-directory")
         try Data("fixture".utf8).write(to: blocked)
         let log = AgentNetworkLogStore(directory: blocked)
-        let sessions = SessionStore(directory: blocked, defaults: UserDefaults(suiteName: "kilobat-test-" + UUID().uuidString)!)
+        let sessions = SessionStore(directory: blocked, defaults: FixtureDefaults(product: "Kilobat"))
         #expect(throws: (any Error).self) { try log.erase(.clear(.all), now: now) }
         #expect(throws: (any Error).self) { try sessions.erase(.clear(.all), now: now) }
         for (filename, kind) in [("sessions.json", HostHistoryKind.sessions), ("agent-network-log.json", .agentLog), ("filter-events.json", .blockedAttempts)] {
@@ -185,7 +185,7 @@ struct HistoryEraserTests {
             }
             #expect(try Data(contentsOf: file) == Data("corrupt fixture".utf8), "unreadable histories must be preserved for recovery")
         }
-        let defaults = UserDefaults(suiteName: "kilobat-test-" + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         defaults.set(Data("corrupt fixture".utf8), forKey: "protection.notices")
         #expect(throws: (any Error).self) { try ProtectionStore.erase(.clear(.all), defaults: defaults, now: now) }
     }
@@ -205,7 +205,7 @@ struct HistoryEraserTests {
         var run = WorkSession(kind: .agent, title: "Claude Code", start: now - 600, lastActive: now - 60)
         run.end = now - 60; run.destinations = ["example.com:443", "keep.test:443"]
         try JSONEncoder().encode([run]).write(to: folder.appendingPathComponent("sessions.json"))
-        let defaults = UserDefaults(suiteName: "kilobat-test-" + UUID().uuidString)!
+        let defaults = FixtureDefaults(product: "Kilobat")
         var limiter = ProtectionNoticeLimiter(); limiter.sent = ["curl|example.com": now - 60, "curl|keep.test": now - 60]
         defaults.set(try JSONEncoder().encode(limiter), forKey: "protection.notices")
 

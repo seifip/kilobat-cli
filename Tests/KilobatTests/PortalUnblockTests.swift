@@ -204,7 +204,7 @@ struct PortalUnblockTests {
     // MARK: The saved DNS to put back
 
     @Test func theHoldSurvivesAndOnlyRestoresOverTheWiFisDNS() throws {
-        let defaults = try #require(UserDefaults(suiteName: "kilobat-portal-hold-\(UUID().uuidString)"))
+        let defaults = FixtureDefaults(product: "Kilobat")
         #expect(PortalDNSHold.load(defaults) == nil)
         let hold = PortalDNSHold(service: "Wi-Fi", servers: ["1.1.1.1"], date: Date(timeIntervalSince1970: 0))
         hold.save(defaults)

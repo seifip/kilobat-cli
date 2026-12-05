@@ -6,9 +6,7 @@ import Observation
 /// Turning "while plugged in" off lasts until the Mac restarts, counted from the real boot time, not from time awake.
 @MainActor struct SweepAwakeOffTests {
     @Test func aTurnOffFromThisBootSurvivesSleepSinceThen() {
-        let suite = "co.seifi.kilobat.tests." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = FixtureDefaults(product: "Kilobat")
         defaults.set(true, forKey: "awake.power")
         defaults.set(Date() - 3_600, forKey: "awake.powerOff")
         let now = Date().timeIntervalSince1970

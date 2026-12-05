@@ -71,7 +71,7 @@ import Testing
     @Test func aDoneHookWaitsForFreshChildActivityAndLaterUnhookedRunStarts() {
         let now = Date(), folder = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let defaults = UserDefaults(suiteName: "Kilobat-audit-2-\(UUID())")!
+        let defaults = FixtureDefaults(product: "Kilobat")
         defaults.register(defaults: ["awake.agents": false, "awake.notify": false])
         let store = SessionStore(directory: folder, defaults: defaults)
         store.observesWorkspace = false

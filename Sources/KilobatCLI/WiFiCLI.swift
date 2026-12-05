@@ -739,7 +739,8 @@ import KilobatCore
                 write: { _, value in defaults.set(try toggle(value), forKey: "awake.power") },
                 relay: { defaults.bool(forKey: "awake.power") ? "power|on" : "power|off" }),
         Setting(key: "keep-screen-on", values: "on|off", detail: "Keep the screen on too for everything the app keeps awake",
-                read: { _ in defaults.bool(forKey: "awake.display") ? "on" : "off" }, write: { _, value in defaults.set(try toggle(value), forKey: "awake.display") }),
+                read: { _ in defaults.bool(forKey: "awake.display") ? "on" : "off" }, write: { _, value in defaults.set(try toggle(value), forKey: "awake.display") },
+                relay: { defaults.bool(forKey: "awake.display") ? "power|screen-on" : "power|screen-off" }),
     ]
 
     static func settings(_ args: [String], json: Bool) async throws {

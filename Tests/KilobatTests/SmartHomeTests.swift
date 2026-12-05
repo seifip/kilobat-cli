@@ -271,9 +271,7 @@ struct SmartHomeTests {
     }
 
     @Test @MainActor func rememberedNetworksUsePropertyListArraysAndStayBounded() throws {
-        let suite = "kilobat-smarthome-test-" + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = FixtureDefaults(product: "Kilobat")
         let watch = SmartHomeWatch(defaults: defaults)
         for index in 0..<25 { watch.remember("example-network-\(index)", found: true) }
         let remembered = try #require(defaults.stringArray(forKey: SmartHomeWatch.rememberedKey))
