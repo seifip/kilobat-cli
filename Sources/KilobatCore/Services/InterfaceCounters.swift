@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import CoreWLAN
 
-public struct ByteCount: Sendable, Equatable {
+public struct ByteCount: Codable, Sendable, Equatable {
     public var received: UInt64 = 0
     public var sent: UInt64 = 0
     public init(received: UInt64 = 0, sent: UInt64 = 0) { self.received = received; self.sent = sent }
@@ -65,25 +65,31 @@ public enum InterfaceCounters {
 /// goes backwards, jumps or an interface comes and goes.
 public struct InterfaceTally: Sendable {
     private var baseline: [String: ByteCount] = [:]
+    /// Whether the last delta covers the same nonempty set of interfaces without a reset.
+    private(set) var hasComparableReading = false
     /// Over 2.5 GB a second is no real link; it means a counter was reset or replaced.
     static let ceiling: Double = 2_500_000_000
 
     public init() {}
 
-    public mutating func reset() { baseline = [:] }
+    public mutating func reset() { baseline = [:]; hasComparableReading = false }
 
     /// Bytes the chosen interfaces carried since the last reading. An interface seen for the first time only sets its baseline.
     public mutating func advance(_ counters: [String: ByteCount], elapsed: TimeInterval, include: (String) -> Bool) -> ByteCount {
         var total = ByteCount(received: 0, sent: 0)
         let limit = UInt64(Self.ceiling * max(1, elapsed))
+        let previousCount = baseline.count
+        var compared = 0
         for (name, counter) in counters where include(name) {
             defer { baseline[name] = counter }
             guard let old = baseline[name], counter.received >= old.received, counter.sent >= old.sent else { continue }
             let down = counter.received - old.received, up = counter.sent - old.sent
             guard down <= limit, up <= limit else { continue }
             total.received += down; total.sent += up
+            compared += 1
         }
         baseline = baseline.filter { counters[$0.key] != nil && include($0.key) }
+        hasComparableReading = compared > 0 && compared == previousCount && compared == baseline.count
         return total
     }
 }

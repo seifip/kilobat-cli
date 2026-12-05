@@ -20,15 +20,15 @@ struct SeenProcess {
 }
 
 enum TrafficAttribution {
-    /// Over 2.5 GB a second from one process is no real transfer; its counters were replaced.
+    /// The rate above which process counters are treated as replaced.
     static let ceiling: Double = 2_500_000_000
 
     /// Bytes since `previous`. A process seen for the first time only sets its baseline, so lifetime traffic
     /// from before monitoring is never imported, unless it started after the last sample: then everything it
     /// moved is new. A reused pid (another start time or name) is a new process; a counter that went backwards
-    /// or jumped starts over. Nil means baseline only.
+    /// or jumped starts over in that direction. Nil means baseline only.
     static func flow(_ process: ProcessTraffic, started: Date?, previous: SeenProcess?, lastSample: Date, elapsed: TimeInterval,
-                     physical: (String) -> Bool) -> ProcessFlow? {
+                     physical: (String) -> Bool, coreDeviceLink: ByteCount? = nil) -> ProcessFlow? {
         // A process that has since exited has no start time; one with a start time where the last sample had none is new.
         let same = previous.map { $0.traffic.process == process.process && (started == nil || $0.started == started) } ?? false
         let old: [String: ConnectionTraffic]
@@ -37,25 +37,41 @@ enum TrafficAttribution {
             let before = previous.traffic
             flow.total = ByteCount(received: process.received >= before.received ? process.received - before.received : 0,
                                    sent: process.sent >= before.sent ? process.sent - before.sent : 0)
-            let limit = UInt64(ceiling * max(1, elapsed))
-            guard flow.total.received <= limit, flow.total.sent <= limit else { return ProcessFlow() }
             old = merged(before.connections)
         } else if let started, started > lastSample {
             flow.total = ByteCount(received: process.received, sent: process.sent)
             old = [:]
         } else { return nil }
-        for (id, connection) in merged(process.connections) where connection.route != .internet {
+        let limit = ceiling * max(1, elapsed)
+        if Double(flow.total.received) > limit { flow.total.received = 0 }
+        if Double(flow.total.sent) > limit { flow.total.sent = 0 }
+        var direct = ByteCount()
+        for (id, connection) in merged(process.connections) {
+            if connection.route == .internet && coreDeviceLink == nil { continue }
             // A new socket, or a new one on the same endpoints, moved everything it shows.
             let before = old[id].flatMap { connection.received >= $0.received && connection.sent >= $0.sent ? $0 : nil }
             let bytes = ByteCount(received: connection.received - (before?.received ?? 0), sent: connection.sent - (before?.sent ?? 0))
-            if connection.route == .tunnel { flow.tunnel += bytes; continue }
-            flow.local += bytes
-            if physical(connection.interface) { flow.physicalLocal += bytes }
+            switch connection.route {
+            case .internet:
+                // A continuing Internet socket can corroborate a delta even when reads straddle a sample boundary.
+                if before?.route == .internet, before?.interface == connection.interface, physical(connection.interface) { direct += bytes }
+            case .tunnel:
+                flow.tunnel += bytes
+            case .local:
+                flow.local += bytes
+                if physical(connection.interface) { flow.physicalLocal += bytes }
+            }
         }
         // The process row is the authority: sockets that closed between samples only show there.
         flow.local = flow.local.capped(flow.total)
         flow.physicalLocal = flow.physicalLocal.capped(flow.local)
-        flow.tunnel = flow.tunnel.capped(flow.total - flow.local)
+        if let coreDeviceLink {
+            // A device tunnel can appear in the non-local remainder too. Without corroboration, its
+            // counter cannot establish a large Internet transfer. Keep classified local bytes.
+            let unexplained = flow.total - flow.local - direct
+            flow.total = flow.total - CoreDeviceAttribution.unverified(unexplained, link: coreDeviceLink)
+        }
+        flow.tunnel = flow.tunnel.capped(flow.total - flow.local - direct)
         return flow
     }
 
@@ -78,5 +94,18 @@ enum TrafficAttribution {
         guard pid > 0, sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
         let start = info.kp_proc.p_starttime
         return Date(timeIntervalSince1970: Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000)
+    }
+}
+
+enum CoreDeviceAttribution {
+    static let name = "CoreDeviceService"
+
+    /// Allow for read timing and protocol overhead. Only reject a large, order-of-magnitude
+    /// mismatch. Link bytes are a cross-check, not an estimate of the process's share.
+    static func unverified(_ bytes: ByteCount, link: ByteCount) -> ByteCount {
+        func excluded(_ bytes: UInt64, _ link: UInt64) -> UInt64 {
+            bytes / 16 > link && bytes - link >= 100_000_000 ? bytes : 0
+        }
+        return ByteCount(received: excluded(bytes.received, link.received), sent: excluded(bytes.sent, link.sent))
     }
 }

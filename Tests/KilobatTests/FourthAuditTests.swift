@@ -54,12 +54,12 @@ import Testing
         #expect(home.interval > active)
         traffic.networkKey=a.networkKey
         traffic.preferences.profile = .unrestricted; traffic.preferences.autoHotspot=true
-        traffic.preferences.dataPacks=[DataPack(name:"Expiring",bytes:1000,start:Date()-3600,end:Date()+0.1,networks:.init(keys:[a.networkKey:"A"]))]
+        traffic.preferences.dataPacks=[DataPack(name:"Expiring",bytes:1000,start:Date()-3600,end:Date()+3600,networks:.init(keys:[a.networkKey:"A"]))]
         traffic.pathChanged(connected:true,expensive:false,kind:"Wi-Fi")
-        let before=traffic.preferences.profile
-        try await Task.sleep(for:.milliseconds(200))
+        #expect(traffic.preferences.profile == .travel)
+        traffic.preferences.dataPacks?[0].end = Date() - 1
         traffic.switchNetwork(a)
-        #expect(before == .travel && !traffic.metered && traffic.preferences.profile == .unrestricted)
+        #expect(!traffic.metered && traffic.preferences.profile == .unrestricted)
     }
 
     @Test func gamingHoldExpiresWithoutTrafficAndPreservesOtherOwners() async throws {

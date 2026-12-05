@@ -178,6 +178,102 @@ import Testing
         #expect(store.total == 3_030)
     }
 
+    @Test func repeatedProcessCounterReboundsDoNotBecomeInternetUsage() throws {
+        var link = ByteCount()
+        let (store, directory) = store(counters: { ["en0": link] })
+        defer { store.shutdown(); try? FileManager.default.removeItem(at: directory) }
+        let start = Date()
+        func sample(_ second: Int, device: UInt64, browser: UInt64) {
+            var rows: [ProcessTraffic] = [], orphaned = false
+            for line in ["CoreDeviceService.123456,,\(device),0,", "Browser.123457,,\(browser),0,"] {
+                NettopMonitor.parse(line, into: &rows, orphaned: &orphaned)
+            }
+            store.consume(TrafficSnapshot(timestamp: start.addingTimeInterval(Double(second)), processes: rows))
+        }
+        sample(0, device: 0, browser: 0)
+        // Small enough to pass the old rate check, even though the link barely moved.
+        for second in 1...24 {
+            link.received += 4_096
+            sample(second, device: second.isMultiple(of: 2) ? 0 : 2_000_000_000, browser: UInt64(second) * 2_048)
+        }
+        store.flush(at: start.addingTimeInterval(24))
+        let entry = try #require(store.usage.last)
+        #expect(entry.received == 24 * 4_096)
+        #expect(entry.apps["Browser"] == 24 * 2_048)
+        #expect((entry.apps["CoreDeviceService"] ?? 0) == 0)
+        #expect(store.apps.first { $0.name == "CoreDeviceService" }?.received == 0)
+    }
+
+    @Test func coreDeviceKeepsClassifiedLocalAndCorroboratedInternetBytes() throws {
+        var en0 = ByteCount()
+        let (store, directory) = store(counters: { ["en0": en0] })
+        defer { store.shutdown(); try? FileManager.default.removeItem(at: directory) }
+        let start = Date()
+        func sample(_ second: Double, total: UInt64, local: UInt64, direct: UInt64, tunnel: UInt64) {
+            let process = ProcessTraffic(pid: 123456, process: "CoreDeviceService", received: total, sent: 0, connections: [
+                connection("tcp6 fe80::1%utun3.5000<->fe80::2%utun3.6000", "utun3", local),
+                connection("tcp6 fd00::1.5000<->fd00::2.6000", "utun3", tunnel),
+                connection("tcp4 192.168.1.20:5000<->17.1.2.3:443", "en0", direct)
+            ])
+            store.consume(TrafficSnapshot(timestamp: start.addingTimeInterval(second), processes: [process]))
+        }
+        sample(0, total: 0, local: 0, direct: 0, tunnel: 0)
+        // The working Internet socket precedes the link reading. The device's link-local
+        // transfer is local even on utun, and the other tunnel delta cannot prove Internet use.
+        sample(1, total: 1_700_000_000, local: 500_000_000, direct: 200_000_000, tunnel: 1_000_000_000)
+        en0.received = 200_100_000
+        sample(2, total: 1_700_000_000, local: 500_000_000, direct: 200_000_000, tunnel: 1_000_000_000)
+        store.flush(at: start.addingTimeInterval(2))
+        let entry = try #require(store.usage.last)
+        #expect(entry.received == 200_100_000)
+        #expect(entry.apps["CoreDeviceService"] == 200_000_000)
+        #expect(entry.appsLocal?["CoreDeviceService"] == 500_000_000)
+        #expect(entry.localBytes == 500_000_000)
+        #expect(store.apps.first?.internet == 200_000_000 && store.apps.first?.tunnel == 0)
+    }
+
+    @Test func coreDeviceKeepsTrafficWithoutComparableCounters() throws {
+        var counters: [String: ByteCount]? = ["en0": ByteCount(received: 4_096)]
+        let (store, directory) = store(counters: { counters })
+        defer { store.shutdown(); try? FileManager.default.removeItem(at: directory) }
+        let start = Date()
+        let transfer: UInt64 = 200_000_000
+        func sample(_ second: Int) {
+            let process = ProcessTraffic(pid: 123456, process: "CoreDeviceService", received: UInt64(second) * transfer, sent: 0)
+            store.consume(TrafficSnapshot(timestamp: start.addingTimeInterval(Double(second)), processes: [process]))
+        }
+        sample(0)
+        counters = ["en0": ByteCount()] // Reset.
+        sample(1)
+        counters = nil // Missed reading.
+        sample(2)
+        counters = ["en1": ByteCount()] // Replaced interface and first reading.
+        sample(3)
+        counters = [:] // No in-scope interface.
+        sample(4)
+        store.readCounters = nil // Process-only fallback.
+        sample(5)
+        store.flush(at: start.addingTimeInterval(5))
+        #expect(store.total == transfer)
+        #expect(store.apps.first?.received == 5 * transfer)
+        #expect(store.usage.last?.apps["CoreDeviceService"] == 5 * transfer)
+    }
+
+    @Test func newProcessGetsTheSameCounterJumpCheck() {
+        let start = Date()
+        let (store, directory) = store(starts: [123456: start.addingTimeInterval(0.5)])
+        defer { store.shutdown(); try? FileManager.default.removeItem(at: directory) }
+        store.consume(TrafficSnapshot(timestamp: start, processes: []))
+        store.consume(TrafficSnapshot(timestamp: start.addingTimeInterval(1), processes: [
+            ProcessTraffic(pid: 123456, process: "CoreDeviceService", received: 48_280_144_860, sent: 2_048)
+        ]))
+        #expect(store.received == 0 && store.sent == 2_048)
+        store.consume(TrafficSnapshot(timestamp: start.addingTimeInterval(2), processes: [
+            ProcessTraffic(pid: 123456, process: "CoreDeviceService", received: 48_280_149_860, sent: 3_048)
+        ]))
+        #expect(store.received == 5_000 && store.sent == 3_048)
+    }
+
     @Test func ownerLookupsPerSample() {
         let start = Date()
         let starts: [Int32: Date] = [70: start.addingTimeInterval(-3_600), 71: start.addingTimeInterval(-3_600), 72: start.addingTimeInterval(-3_600)]

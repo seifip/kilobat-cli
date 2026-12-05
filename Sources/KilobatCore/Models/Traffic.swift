@@ -96,7 +96,7 @@ public struct UsageEntry: Codable, Identifiable {
     public let date: Date
     public let received: UInt64
     public let sent: UInt64
-    public let apps: [String: UInt64]
+    public internal(set) var apps: [String: UInt64]
     public var networkKey: String? = nil
     /// Bytes each app sent; the rest of its total was received. Missing in history from before 1.2.
     public var appsSent: [String: UInt64]? = nil
@@ -109,7 +109,26 @@ public struct UsageEntry: Codable, Identifiable {
     public var metered: Bool? = nil
     /// Network totals kept solely to finish accounting for an active allowance.
     var allowanceOnly: Bool? = nil
+    /// The original bytes omitted from legacy app totals. Zero marks a row recorded with corrected accounting.
+    var excludedCoreDeviceBytes: ByteCount? = nil
     public var total: UInt64 { received + sent }
+
+    func correctingLegacyCoreDeviceAttribution() -> UsageEntry {
+        let name = CoreDeviceAttribution.name
+        // Allowance-only rows can intentionally lack Mac totals. A missing unattributed field in
+        // legacy history also leaves no evidence that the Mac total came from interface counters.
+        guard excludedCoreDeviceBytes == nil, allowanceOnly != true, unattributed != nil,
+              let total = apps[name], let uploaded = appsSent?[name], uploaded <= total else { return self }
+        let bytes = ByteCount(received: total - uploaded, sent: uploaded)
+        let excluded = CoreDeviceAttribution.unverified(bytes, link: ByteCount(received: received, sent: sent))
+        guard excluded != ByteCount() else { return self }
+        var entry = self
+        let verified = bytes - excluded
+        entry.apps[name] = verified.total > 0 ? verified.total : nil
+        entry.appsSent?[name] = verified.total > 0 ? verified.sent : nil
+        entry.excludedCoreDeviceBytes = excluded
+        return entry
+    }
 }
 
 public struct NetworkSession: Codable, Sendable {

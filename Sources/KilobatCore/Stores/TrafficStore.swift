@@ -665,15 +665,22 @@ public final class TrafficStore {
             return
         }
         let elapsed = max(0.1, snapshot.timestamp.timeIntervalSince(lastSample))
+        if counters != nil, counterFailures >= 5 { interfaces.reset() }
+        let link = counters.map { interfaces.advance($0, elapsed: elapsed, include: physical) }
+        let comparableLink = counterFailures == 0 && interfaces.hasComparableReading ? link : nil
         var index = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0) })
         for key in index.keys { index[key]?.downloadRate = 0; index[key]?.uploadRate = 0; index[key]?.processIDs = []; index[key]?.rates = [:] }
         var all = ByteCount(), local = ByteCount(), physicalLocal = ByteCount(), tunnel = ByteCount(), internet = ByteCount()
         var owners: [String: Set<String>] = [:]
         for process in snapshot.processes {
-            // First sighting establishes a baseline, never imports lifetime data.
-            guard let flow = TrafficAttribution.flow(process, started: starts[process.pid] ?? nil, previous: previous[process.pid],
-                                                     lastSample: lastSample, elapsed: elapsed, physical: physical) else { continue }
             let (id, name, path) = identity(process)
+            let before = previous[process.pid]
+            // A process that skipped a sample may cover more time than the interface delta.
+            let coreDeviceLink = name == CoreDeviceAttribution.name && before.map({ $0.at == lastSample }) != false ? comparableLink : nil
+            // First sighting establishes a baseline, never imports lifetime data.
+            guard let flow = TrafficAttribution.flow(process, started: starts[process.pid] ?? nil, previous: before,
+                                                     lastSample: lastSample, elapsed: elapsed, physical: physical,
+                                                     coreDeviceLink: coreDeviceLink) else { continue }
             var app = index[id] ?? AppTraffic(id: id, name: name, bundlePath: path)
             app.processIDs.append(process.pid)
             app.executablePath = executables[process.pid] ?? app.executablePath
@@ -717,7 +724,7 @@ public final class TrafficStore {
             if series[id]?.isIdle == true { series[id] = nil }
         }
         if quiet { _liveSeries = series } else { liveSeries = series }
-        let counted = macInternet(counters, elapsed: elapsed, attributed: internet, physicalLocal: physicalLocal, physical: physical)
+        let counted = macInternet(link, attributed: internet, physicalLocal: physicalLocal)
         if quiet { _received += counted.received; _sent += counted.sent } else { received += counted.received; sent += counted.sent }
         _pendingReceived += counted.received; _pendingSent += counted.sent
         _pendingLocal += local.total
@@ -751,9 +758,9 @@ public final class TrafficStore {
     /// What the Mac sent to and received from the Internet in a sample. Wi-Fi and Ethernet counters see everything
     /// the carrier bills, from processes nettop missed too, and a VPN's traffic once (its tunnel isn't counted); their
     /// local traffic is taken out. Without counters, the processes' own Internet bytes stand in.
-    private func macInternet(_ counters: [String: ByteCount]?, elapsed: TimeInterval, attributed: ByteCount, physicalLocal: ByteCount, physical: (String) -> Bool) -> ByteCount {
+    private func macInternet(_ link: ByteCount?, attributed: ByteCount, physicalLocal: ByteCount) -> ByteCount {
         guard readCounters != nil else { return attributed }
-        guard let counters else {
+        guard let link else {
             // A missed reading is caught up by the next one; only several in a row mean the counters are gone.
             counterFailures += 1
             if counterFailures < 5 { localCarry += physicalLocal }
@@ -761,11 +768,10 @@ public final class TrafficStore {
             if counterFailures < 5 { _pendingAttributed += attributed.total }
             return counterFailures < 5 ? ByteCount() : attributed
         }
-        if counterFailures >= 5 { interfaces.reset() }
         counterFailures = 0
         _pendingAttributed += attributed.total
         // Local bytes nettop reported before the counters moved are taken from the next sample instead.
-        let local = physicalLocal + localCarry, link = interfaces.advance(counters, elapsed: elapsed, include: physical)
+        let local = physicalLocal + localCarry
         localCarry = (local - link).capped(physicalLocal)
         return link - local
     }
@@ -814,7 +820,8 @@ public final class TrafficStore {
         unattributed += gap
         let row = UsageEntry(date: date, received: pendingReceived, sent: pendingSent, apps: pendingApps, networkKey: networkKey, appsSent: pendingAppsSent,
                                 localBytes: pendingLocal, appsLocal: pendingAppsLocal.isEmpty ? nil : pendingAppsLocal, unattributed: countsInterfaces ? gap : nil,
-                                metered: metered ? true : nil)
+                                metered: metered ? true : nil,
+                                excludedCoreDeviceBytes: pendingApps[CoreDeviceAttribution.name, default: 0] > 0 ? ByteCount() : nil)
         usage.append(row)
         let prunedUsage = retainUsage(at: date)
         // The new row is all that's new: the whole file only about once an hour, not every 30 seconds.
@@ -946,12 +953,14 @@ public final class TrafficStore {
         let merged = buckets.values.map { entries -> UsageEntry in
             let start = bucket(entries[0].date) ?? entries[0].date
             if entries.count == 1 && entries[0].date == start { return entries[0] }
+            let tracksCoreDevice = entries.contains { $0.excludedCoreDeviceBytes != nil || $0.apps[CoreDeviceAttribution.name, default: 0] > 0 }
             return UsageEntry(date: start, received: entries.reduce(0) { $0 + $1.received }, sent: entries.reduce(0) { $0 + $1.sent },
                               apps: entries.reduce(into: [:]) { apps, entry in apps.merge(entry.apps, uniquingKeysWith: +) }, networkKey: entries[0].networkKey,
                               appsSent: entries.reduce(into: [:]) { apps, entry in apps.merge(entry.estimatedSent, uniquingKeysWith: +) },
                               localBytes: sum(entries.map(\.localBytes)), appsLocal: entries.contains { $0.appsLocal != nil } ? entries.reduce(into: [:]) { apps, entry in apps.merge(entry.appsLocal ?? [:], uniquingKeysWith: +) } : nil,
                               unattributed: sum(entries.map(\.unattributed)), metered: entries.contains { $0.metered == true } ? true : nil,
-                              allowanceOnly: entries[0].allowanceOnly)
+                              allowanceOnly: entries[0].allowanceOnly,
+                              excludedCoreDeviceBytes: tracksCoreDevice ? entries.reduce(ByteCount()) { $0 + ($1.excludedCoreDeviceBytes ?? ByteCount()) } : nil)
         }
         return (merged + kept).sorted { $0.date < $1.date }
     }
@@ -1002,7 +1011,8 @@ enum UsageFile {
         // A crash between saving the whole file and clearing the tail leaves rows in both; the whole file wins.
         let newest = rows.map(\.date).max() ?? .distantPast
         rows += tailRows(directory).filter { $0.date > newest }
-        return includesAllowances ? rows : rows.filter { $0.allowanceOnly != true }
+        let visible = includesAllowances ? rows : rows.filter { $0.allowanceOnly != true }
+        return visible.map { $0.correctingLegacyCoreDeviceAttribution() }
     }
     /// One JSON object per line. A line cut short by a crash is skipped; the rows before it are good.
     static func tailRows(_ directory: URL) -> [UsageEntry] {
