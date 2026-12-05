@@ -186,7 +186,7 @@ public enum SpeedTest {
             for stream in 0..<streams {
                 group.addTask {
                     let transport = SpeedTransfer()
-                    let deadline = DispatchWorkItem { transport.cancel() }
+                    let deadline = DispatchWorkItem { transport.expire() }
                     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(0, limit - Date().timeIntervalSince(start)), execute: deadline)
                     defer { deadline.cancel(); transport.close() }
                     let first = firstChunk(upload: upload, streams: streams, downloadBytesPerSecond: downloadRate)

@@ -11,6 +11,7 @@ final class SpeedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
     private var session: URLSession!
     private var task: URLSessionTask?
     private var cancelled = false
+    private var expired = false
     private var ray: String?
     /// The Cloudflare data center that answered, from the `cf-ray` header's suffix ("8a1b…-FRA").
     var dataCenter: String? { lock.withLock { ray }.flatMap(SpeedTest.dataCenter) }
@@ -28,18 +29,25 @@ final class SpeedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
     func close() { lock.withLock { cancelled = true }; session.invalidateAndCancel() }
     /// Tasks are created under the lock that cancellation takes, so none can start on an invalidated session.
     func cancel() { lock.withLock { cancelled = true; return task }?.cancel() }
+    func expire() {
+        lock.withLock { expired = true; return task }?.cancel()
+    }
     func request(_ request: URLRequest, body: Data?, update: @escaping @Sendable (Int) -> Void) async throws -> Int {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let task: URLSessionTask? = lock.withLock {
                     bytes = 0; status = 0
-                    guard !cancelled else { return nil }
+                    guard !cancelled, !expired else { return nil }
                     self.continuation = continuation
                     upload = body != nil; self.update = update
                     task = body.map { session.uploadTask(with: request, from: $0) } ?? session.dataTask(with: request)
                     return task
                 }
-                guard let task else { return continuation.resume(throwing: URLError(.cancelled)) }
+                guard let task else {
+                    if lock.withLock({ expired }) { continuation.resume(throwing: URLError(.timedOut)) }
+                    else { continuation.resume(throwing: CancellationError()) }
+                    return
+                }
                 task.resume()
             }
         } onCancel: { cancel() }
