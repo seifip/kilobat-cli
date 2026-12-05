@@ -177,7 +177,7 @@ struct RadioComparisonTests {
                 answered = runner.phase
                 answers.isEmpty ? runner.stop() : (answers.removeFirst() ? runner.proceed() : runner.skip())
             }
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
         }
         if !runner.finished { runner.stop() }
         await task.value
