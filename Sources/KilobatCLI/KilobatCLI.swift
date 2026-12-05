@@ -228,7 +228,7 @@ struct KilobatCLI {
         }
     }
 
-    static let version = "0.52.1"
+    static let version = "0.52.2"
 
     /// Rejects arguments a command doesn't know instead of silently ignoring them. `valued` flags take the next argument.
     static func allow(_ args: [String], _ flags: Set<String>, valued: Set<String> = []) throws {
@@ -545,7 +545,7 @@ struct KilobatCLI {
         "status": ["--watch", "--json"], "profile": ["essentials", "work", "unrestricted"], "report": ["compare", "--csv", "--json", "--summary", "--days", "--total", "--unit", "--direction", "--from", "--to", "--period", "--network"],
         "rules": ["add", "remove", "--json", "--profile", "--port", "--protocol", "--direction", "--exact", "--minutes"], "limit": ["--cycle", "--reset-day", "--alert"], "quota": ["--list", "--json", "--upload", "--all-networks", "--remove"], "pack": ["status", "add", "correct", "end", "--network", "--name", "--start", "--pack", "--json"],"updaters": ["on", "off", "--json"], "uploads": ["hold", "resume", "--until", "unmetered", "fast", "manual", "--json"], "awake": ["--for", "--until-quiet", "--app", "--quiet", "--display", "--lid-closed", "--while-frontmost", "--json"],
         "sessions": ["--days", "--json"], "agent-log": ["--all", "--since", "--agent", "--flagged", "--watch", "--json"], "history": ["forget", "clear", "--subdomains", "--hour", "--today", "--all", "--json"], "agent-event": ["start", "working", "waiting", "done", "failed", "--agent", "--session", "--cwd", "--message", "--stdin-json", "--json-arg", "--verbose"], "why": ["--app", "--proxy", "--context", "--failed-at", "--error", "--json"], "conditions": ["--json"], "wired": ["--json"], "shares": ["--json"], "macos": ["--json"], "path": ["--json"], "allow": ["--minutes", "--profile", "--developer"], "block": ["--minutes", "--profile", "--developer"], "reset": ["--profile", "--developer"],
-        "diagnose": ["--json"], "radar": ["--watch", "--json"], "scan": ["--json", "--details", "--csv"], "channels": ["--json"], "speedtest": ["--json", "--budget-mb", "--parallel", "--progress"], "ip": ["--public", "--json"], "speed-compare": ["--json"], "trace": ["--rounds", "--json", "--protocol", "udp", "icmp", "--max-hops", "--size", "--watch", "--interval", "--for", "--alert", "--csv"], "route-history": ["--host", "--json", "--watches", "--watch", "--csv"],
+        "diagnose": ["--json"], "radar": ["--watch", "--json"], "scan": ["--json", "--details", "--csv"], "channels": ["--json"], "speedtest": ["--json", "--budget-mb", "--parallel", "--single", "--progress"], "ip": ["--public", "--json"], "speed-compare": ["--json"], "trace": ["--rounds", "--json", "--protocol", "udp", "icmp", "--max-hops", "--size", "--watch", "--interval", "--for", "--alert", "--csv"], "route-history": ["--host", "--json", "--watches", "--watch", "--csv"],
         "dns": ["automatic", "cloudflare", "google", "quad9", "flush", "fastest", "auto", "exclude", "include", "fallback", "on", "off", "--network", "--all", "--json"], "completion": ["zsh", "bash", "fish"],
         "wifi": ["status", "scan", "watch", "steering", "on", "off", "restart", "disconnect", "join", "known", "password", "share", "nodes", "name", "reconnect", "roams", "--hours", "--csv", "--text", "--json", "--password-stdin", "--details", "--for", "--every"],
         "wakes": ["--days", "--json"],
@@ -705,7 +705,7 @@ struct KilobatCLI {
       channels [--json]     Congestion per channel and the least crowded one
       speedtest [--json]    Speed, loaded latency, call and streaming verdicts
         [--budget-mb 1…80]  Maximum data use (80 MB default)
-        [--parallel]        Four connections at once, as most speed-test sites use, instead of one
+        [--single|--parallel]  Override the saved mode (four connections by default)
         [--progress]        A JSON line per update on stderr: phase, fraction, live Mbps
       speed-compare [<test> <test>] [--json]  What differed between two saved tests: network, time, server,
                             connections, Wi-Fi band and signal, VPN, other traffic; the newest two by default

@@ -341,7 +341,7 @@ public enum SettingsFile {
         list.append(defaults("checks.interval", .checks, String(localized: "Check interval"), "diagnosticInterval", .int(12, 12...3_600, clamp: true, unit: .seconds), cli: "check-interval"))
         list.append(flag("checks.outageTrace", .checks, String(localized: "Trace the route when an outage starts"), "automaticOutageTrace", true, cli: "outage-trace"))
         list.append(defaults("checks.speedStreams", .checks, String(localized: "Speed test connections", comment: "Settings file preview: one or several at once"), "speedStreams",
-                             .intChoice(1, [1, SpeedTest.parallelStreams], unit: .none), cli: "speed-streams"))
+                             .intChoice(SpeedTest.parallelStreams, [1, SpeedTest.parallelStreams], unit: .none), cli: "speed-streams"))
         list.append(defaults("checks.legacyPlanMbps", .checks, String(localized: "Plan speed for every network", comment: "Settings file preview: the older single plan speed"), PlanSpeeds.legacyKey,
                              .double(0, 0...100_000, unit: .mbps), live: true, cli: "plan-mbps"))
         list.append(optionalChoice("checks.blockCheckResolver", .checks, String(localized: "Resolver for block checks"), "blockCheckResolver", \.blockCheckResolver,

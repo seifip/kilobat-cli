@@ -48,14 +48,17 @@ enum DiagnosticsCLI {
             var budget = 80
             var index = 1
             while index < args.count {
-                if ["--json", "--parallel", "--progress"].contains(args[index]) { index += 1; continue }
+                if ["--json", "--parallel", "--single", "--progress"].contains(args[index]) { index += 1; continue }
                 guard args[index] == "--budget-mb", index + 1 < args.count,
                       let amount = Int(args[index + 1]), (1...80).contains(amount) else {
-                    throw CLIError("Use speedtest [--parallel] [--json] [--progress] [--budget-mb 1…80]. Uses at most 80 MB by default.")
+                    throw CLIError("Use speedtest [--single|--parallel] [--json] [--progress] [--budget-mb 1…80]. Uses at most 80 MB by default.")
                 }
                 budget = amount; index += 2
             }
-            let streams = args.contains("--parallel") ? SpeedTest.parallelStreams : 1
+            guard !(args.contains("--single") && args.contains("--parallel")) else { throw CLIError("Choose --single or --parallel.") }
+            var streams = SpeedTest.preferredStreams(in: KilobatCLI.appDefaults)
+            if args.contains("--single") { streams = 1 }
+            if args.contains("--parallel") { streams = SpeedTest.parallelStreams }
             // --progress: one JSON line per update on stderr, for tools that draw the test live.
             let live = args.contains("--progress")
             let result = try await SpeedTest.run(maximumBytes: budget * 1_000_000, streams: streams, updates: { update in

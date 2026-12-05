@@ -12,7 +12,7 @@ public final class DiagnosticStore: NSObject, @preconcurrency CLLocationManagerD
     public var automaticTrace = UserDefaults.standard.object(forKey: "automaticOutageTrace") as? Bool ?? true { didSet { UserDefaults.standard.set(automaticTrace, forKey: "automaticOutageTrace") } }
     public var checkInterval = max(12, UserDefaults.standard.integer(forKey: "diagnosticInterval")) { didSet { UserDefaults.standard.set(checkInterval, forKey: "diagnosticInterval") } }
     /// Connections a speed test opens at once: 1, or SpeedTest.parallelStreams.
-    public var speedStreams = max(1, UserDefaults.standard.integer(forKey: "speedStreams")) { didSet { UserDefaults.standard.set(speedStreams, forKey: "speedStreams") } }
+    public var speedStreams = SpeedTest.preferredStreams(in: .standard) { didSet { UserDefaults.standard.set(speedStreams, forKey: "speedStreams") } }
     /// Off unless the person turns it on: the public address takes a request to Cloudflare.
     public var publicLookup = UserDefaults.standard.bool(forKey: "publicIPLookup") {
         didSet {
@@ -159,7 +159,7 @@ public final class DiagnosticStore: NSObject, @preconcurrency CLLocationManagerD
     public var speedRunning = false
     public var speedProgress = String(localized: "Ready when you are.")
     /// The result shown while idle; nil during a run so live progress shows instead.
-    public var speed: SpeedTestResult? { speedRunning ? nil : lastSpeed }
+    public var speed: SpeedTestResult? { speedRunning || speedAttemptMessage != nil ? nil : lastSpeed }
     /// The latest completed test. A cancelled or failed run never clears it.
     public private(set) var lastSpeed: SpeedTestResult?
     public var lastSpeedRecord: SavedSpeedTest? {

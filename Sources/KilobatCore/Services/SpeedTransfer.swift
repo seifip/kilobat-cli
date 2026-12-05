@@ -15,7 +15,7 @@ final class SpeedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
     /// The Cloudflare data center that answered, from the `cf-ray` header's suffix ("8a1b…-FRA").
     var dataCenter: String? { lock.withLock { ray }.flatMap(SpeedTest.dataCenter) }
     /// Bytes the current or last request moved: received for a download, handed to the system for an upload.
-    var moved: Int { lock.withLock { bytes } }
+    var moved: Int { lock.withLock { (200..<300).contains(status) ? bytes : 0 } }
 
     override init() {
         super.init()
@@ -32,13 +32,14 @@ final class SpeedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let task: URLSessionTask? = lock.withLock {
+                    bytes = 0; status = 0
                     guard !cancelled else { return nil }
-                    self.continuation = continuation; bytes = 0; status = 0
+                    self.continuation = continuation
                     upload = body != nil; self.update = update
                     task = body.map { session.uploadTask(with: request, from: $0) } ?? session.dataTask(with: request)
                     return task
                 }
-                guard let task else { return continuation.resume(throwing: CancellationError()) }
+                guard let task else { return continuation.resume(throwing: URLError(.cancelled)) }
                 task.resume()
             }
         } onCancel: { cancel() }

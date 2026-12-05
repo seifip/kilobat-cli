@@ -4,9 +4,9 @@ import Testing
 
 struct SpeedTestTests {
     @Test func theFirstRequestIsTheUsualSizeUnlessTheLinkIsKnownSlow() {
-        #expect(SpeedTest.firstChunk(upload: false, streams: 1, downloadBytesPerSecond: nil) == 128_000)
-        #expect(SpeedTest.firstChunk(upload: false, streams: 4, downloadBytesPerSecond: nil) == 64_000)
-        #expect(SpeedTest.firstChunk(upload: false, streams: 1, downloadBytesPerSecond: 5_000) == 128_000)
+        #expect(SpeedTest.firstChunk(upload: false, streams: 1, downloadBytesPerSecond: nil) == 2_000_000)
+        #expect(SpeedTest.firstChunk(upload: false, streams: 4, downloadBytesPerSecond: nil) == 2_000_000)
+        #expect(SpeedTest.firstChunk(upload: false, streams: 1, downloadBytesPerSecond: 5_000) == 2_000_000)
         #expect(SpeedTest.firstChunk(upload: true, streams: 1, downloadBytesPerSecond: nil) == 128_000)
         #expect(SpeedTest.firstChunk(upload: true, streams: 1, downloadBytesPerSecond: 10_000_000) == 128_000)
         #expect(SpeedTest.firstChunk(upload: true, streams: 1, downloadBytesPerSecond: 100_000) == 25_000)

@@ -706,7 +706,7 @@ import KilobatCore
         Setting(key: "public-ip", values: "on|off", detail: "Have the app ask Cloudflare for your public IP on network changes and every 30 minutes (off by default)",
                 read: { _ in defaults.bool(forKey: "publicIPLookup") ? "on" : "off" }, write: { _, value in defaults.set(try toggle(value), forKey: "publicIPLookup") }, appRestart: true),
         Setting(key: "speed-streams", values: "single|parallel", detail: "Speed tests in the app: one connection, or four at once",
-                read: { _ in defaults.integer(forKey: "speedStreams") > 1 ? "parallel" : "single" },
+                read: { _ in SpeedTest.preferredStreams(in: defaults) > 1 ? "parallel" : "single" },
                 write: { _, value in guard ["single", "parallel"].contains(value) else { throw CLIError("Use single or parallel.") }; defaults.set(value == "parallel" ? SpeedTest.parallelStreams : 1, forKey: "speedStreams") }, appRestart: true),
         Setting(key: "check-interval", values: "12…3600", detail: "Seconds between background health checks",
                 read: { _ in String(max(12, defaults.integer(forKey: "diagnosticInterval"))) },

@@ -55,6 +55,10 @@ public enum SpeedTest {
     /// Connections the parallel test opens at once.
     public static let parallelStreams = 4
 
+    public static func preferredStreams(in defaults: UserDefaults) -> Int {
+        defaults.object(forKey: "speedStreams") as? Int == 1 ? 1 : parallelStreams
+    }
+
     /// Bounded to 64 MB down + 16 MB up, shared across streams. Short tests explicitly report inconclusive bloat.
     /// `streams` 1 is one HTTPS request at a time; more open that many at once, as most speed-test sites do.
     public static func run(maximumBytes: Int = 80_000_000, streams: Int = 1, updates: @escaping @Sendable (SpeedTestUpdate) -> Void = { _ in }, progress: @escaping @Sendable (String) -> Void) async throws -> SpeedTestResult {
@@ -109,6 +113,7 @@ public enum SpeedTest {
     /// The first request's size for each stream. An upload after a slow download starts with about a quarter second
     /// of the download's rate, so it can finish inside the time limit even where upload is far slower than download.
     static func firstChunk(upload: Bool, streams: Int, downloadBytesPerSecond: Double?) -> Int {
+        if !upload { return 2_000_000 }
         let usual = max(64_000, 128_000 / max(1, streams))
         guard upload, let rate = downloadBytesPerSecond, rate > 0 else { return usual }
         return min(usual, max(smallestChunk, Int(rate * 0.25)))
@@ -181,9 +186,11 @@ public enum SpeedTest {
             for stream in 0..<streams {
                 group.addTask {
                     let transport = SpeedTransfer()
-                    defer { transport.close() }
+                    let deadline = DispatchWorkItem { transport.cancel() }
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(0, limit - Date().timeIntervalSince(start)), execute: deadline)
+                    defer { deadline.cancel(); transport.close() }
                     let first = firstChunk(upload: upload, streams: streams, downloadBytesPerSecond: downloadRate)
-                    var bytes = 0, chunk = first, timedOut: URLError?
+                    var bytes = 0, chunk = min(first, max(1, cap / streams)), timedOut: URLError?
                     while Date().timeIntervalSince(start) < limit, let count = tally.reserve(chunk) {
                         try Task.checkCancellation()
                         let url = URL(string: "https://speed.cloudflare.com/\(upload ? "__up" : "__down?bytes=\(count)&nonce=\(UUID().uuidString)")")!
@@ -204,26 +211,26 @@ public enum SpeedTest {
                                     updates(SpeedTestUpdate(phase: phase, fraction: fraction, megabits: rate, bytes: total))
                                 }
                             }
-                        } catch let error as URLError where error.code == .timedOut {
+                        } catch let error as URLError where error.code == .timedOut || (error.code == .cancelled && !Task.isCancelled) {
                             // A link too slow for this request: count what a download did bring, and stop this stream here.
                             let partial = timedOutBytes(upload: upload, moved: transport.moved, wanted: count)
                             tally.complete(stream, partial)
                             bytes += partial
-                            timedOut = error
+                            timedOut = URLError(.timedOut)
                             break
                         }
                         guard received == count else { throw SpeedTestServerError.badSize }
                         tally.complete(stream, received)
                         bytes += received
                         let elapsed = max(0.001, Date().timeIntervalSince(start))
-                        chunk = min(upload ? 1_000_000 : 4_000_000, max(min(first, 64_000), Int(Double(bytes) / elapsed * 0.5)))
+                        chunk = min(upload ? 1_000_000 : 4_000_000, max(upload ? min(first, 64_000) : first, Int(Double(bytes) / elapsed * 0.5)))
                     }
                     return (bytes, transport.dataCenter, timedOut)
                 }
             }
             var total = 0, dataCenter: String?, failure: URLError?
             for try await (bytes, center, timedOut) in group { total += bytes; dataCenter = dataCenter ?? center; failure = failure ?? timedOut }
-            if total == 0, let failure { throw failure }
+            guard total > 0 else { throw failure ?? URLError(.timedOut) }
             return (total, dataCenter)
         }
         let seconds = max(0.001, Date().timeIntervalSince(start))
